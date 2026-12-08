@@ -70,6 +70,8 @@ import com.remontyash.relay.ui.screens.TrafficScreen
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.RemontyashTheme
+import com.remontyash.relay.update.AppUpdater
+import com.remontyash.relay.update.UpdateDialog
 import com.remontyash.relay.viewmodel.RelayViewModel
 import kotlinx.coroutines.delay
 
@@ -291,8 +293,16 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { showMinigames = false },
                     )
                 }
+
+                val updateState by AppUpdater.state.collectAsState()
+                UpdateDialog(updateState)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppUpdater.checkOnLaunch(applicationContext)
     }
 }
 
