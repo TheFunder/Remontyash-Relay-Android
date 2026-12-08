@@ -1,0 +1,751 @@
+package com.remontyash.relay.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.service.quicksettings.TileService
+import android.content.ComponentName
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.github.kr328.clash.core.CitrusEngine
+import com.remontyash.relay.MainActivity
+import com.remontyash.relay.R
+import com.remontyash.relay.data.AppTrafficRow
+import com.remontyash.relay.data.ConnectionState
+import com.remontyash.relay.data.Formatters
+import com.remontyash.relay.data.LogEntry
+import com.remontyash.relay.data.RelayRepository
+import com.remontyash.relay.data.SplitTunnelMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.InetSocketAddress
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+data class RelayRuntimeState(
+    val connectionState: ConnectionState = ConnectionState.Disconnected,
+    val connectedSinceEpochSec: Long? = null,
+    val activeProxyName: String = "",
+    val downloadBps: Long = 0L,
+    val uploadBps: Long = 0L,
+    val sessionDownBytes: Long = 0L,
+    val sessionUpBytes: Long = 0L,
+    val activeDelayMs: Int? = null,
+    val appTrafficRows: List<AppTrafficRow> = emptyList(),
+    val tunModeActive: Boolean = true,
+)
+
+class RelayVpnService : VpnService() {
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val runtimeMutex = Mutex()
+
+    private val pendingTunFd = AtomicInteger(-1)
+    private val tunActive = AtomicBoolean(false)
+    private val sessionGeneration = AtomicLong(0L)
+
+    private var activeJob: Job? = null
+    private var telemetryJob: Job? = null
+    private var failoverJob: Job? = null
+    private var uidPublishJob: Job? = null
+    private var logJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private val seenConnTraffic = ConcurrentHashMap<String, Pair<Long, Long>>()
+    private val appTotals = ConcurrentHashMap<String, AppAccum>()
+    private val packageLabels = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var activeConfig: LaunchConfig? = null
+
+    private data class AppAccum(
+        var down: Long = 0L,
+        var up: Long = 0L,
+        var displayName: String = "",
+    )
+
+    private data class LaunchConfig(
+        val profileDir: File,
+        val selectedProxyName: String,
+        val tunStack: String,
+        val tunMode: Boolean,
+        val ipv6: Boolean,
+        val bypassLan: Boolean,
+        val autoFailover: Boolean,
+        val splitConfig: SplitTunnelingConfig,
+    )
+
+    override fun onCreate() {
+        super.onCreate()
+        CitrusEngine.init(this)
+        ensureNotificationChannel()
+        startLogCollector()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        when (intent.action) {
+            ACTION_START -> {
+                val cfg = parseLaunchConfig(intent)
+                startForegroundSafe(
+                    buildNotification(
+                        title = "Подключение к узлу...",
+                        text = cfg.selectedProxyName.ifBlank { "Запуск ядра Citrus" },
+                    )
+                )
+                launchTunnel(cfg)
+            }
+            ACTION_STOP -> {
+                stopTunnelAndSelf()
+            }
+            ACTION_SWITCH_PROXY -> {
+                val proxyName = intent.getStringExtra(EXTRA_PROXY_NAME).orEmpty()
+                if (proxyName.isNotBlank()) {
+                    serviceScope.launch {
+                        if (CitrusEngine.patchSelector("PROXY", proxyName)) {
+                            CitrusEngine.closeAllConnections()
+                            activeConfig = activeConfig?.copy(selectedProxyName = proxyName)
+                            _runtimeState.value = _runtimeState.value.copy(
+                                activeProxyName = proxyName,
+                                activeDelayMs = null,
+                            )
+                            appendLog("INFO", "Узел переключён на $proxyName")
+                            updateNotification(
+                                title = "Подключено • $proxyName",
+                                text = formatNotificationStats(_runtimeState.value),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onRevoke() {
+        appendLog("WARN", "Система отозвала разрешение VPN")
+        stopTunnelAndSelf()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        logJob?.cancel()
+        telemetryJob?.cancel()
+        failoverJob?.cancel()
+        uidPublishJob?.cancel()
+        activeJob?.cancel()
+        unregisterNetworkMonitor()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun parseLaunchConfig(intent: Intent): LaunchConfig {
+        val repo = RelayRepository(this)
+        val defaults = repo.readTileParams()
+        val dirPath = intent.getStringExtra(EXTRA_PROFILE_DIR)?.takeIf { it.isNotBlank() }
+            ?: defaults.profileDirPath
+        val splitMode = runCatching {
+            SplitTunnelMode.valueOf(
+                intent.getStringExtra(EXTRA_SPLIT_MODE) ?: defaults.splitMode.name
+            )
+        }.getOrDefault(defaults.splitMode)
+        val splitPkgs = intent.getStringArrayListExtra(EXTRA_SPLIT_PACKAGES)?.toSet()
+            ?: defaults.splitPackages
+        return LaunchConfig(
+            profileDir = File(dirPath),
+            selectedProxyName = intent.getStringExtra(EXTRA_PROXY_NAME)?.takeIf { it.isNotBlank() }
+                ?: defaults.selectedProxyName,
+            tunStack = intent.getStringExtra(EXTRA_TUN_STACK) ?: defaults.tunStack,
+            tunMode = intent.getBooleanExtra(EXTRA_TUN_MODE, true),
+            ipv6 = intent.getBooleanExtra(EXTRA_IPV6, defaults.ipv6Enabled),
+            bypassLan = intent.getBooleanExtra(EXTRA_BYPASS_LAN, defaults.bypassLan),
+            autoFailover = intent.getBooleanExtra(EXTRA_AUTO_FAILOVER, defaults.autoFailover),
+            splitConfig = SplitTunnelingConfig(splitMode, splitPkgs),
+        )
+    }
+
+    private fun launchTunnel(cfg: LaunchConfig) {
+        val startGen = sessionGeneration.incrementAndGet()
+        telemetryJob?.cancel()
+        failoverJob?.cancel()
+        uidPublishJob?.cancel()
+        activeJob?.cancel()
+        activeJob = serviceScope.launch {
+            runtimeMutex.withLock {
+                if (sessionGeneration.get() != startGen) return@withLock
+                try {
+                    _runtimeState.value = _runtimeState.value.copy(
+                        connectionState = ConnectionState.Connecting,
+                        activeProxyName = cfg.selectedProxyName,
+                        tunModeActive = true,
+                    )
+                    requestTileRefresh()
+                    if (tunActive.get() || pendingTunFd.get() >= 0) {
+                        teardownCoreLocked()
+                    }
+
+                    GeoDatabaseManager.ensureBundledGeoDatabases(this@RelayVpnService)
+                    val tz = TimeZone.getDefault()
+                    CitrusEngine.notifyTimeZoneChanged(tz.id, tz.rawOffset / 1000)
+
+                    CitrusEngine.loadProfileDir(cfg.profileDir)
+                    if (cfg.selectedProxyName.isNotBlank()) {
+                        CitrusEngine.patchSelector("PROXY", cfg.selectedProxyName)
+                    }
+
+                    val fd = establishTunInterface(cfg)
+                    val gateway = "172.19.0.1/30" + if (cfg.ipv6) ",fdfe:dcba:9876::1/126" else ""
+                    val portal = "172.19.0.2" + if (cfg.ipv6) ",fdfe:dcba:9876::2" else ""
+                    val dns = "0.0.0.0" + if (cfg.ipv6) ",::" else ""
+                    CitrusEngine.startTun(
+                        fd = fd,
+                        stack = cfg.tunStack,
+                        gateway = gateway,
+                        portal = portal,
+                        dns = dns,
+                        markSocket = ::protect,
+                        querySocketUid = ::queryUid,
+                    )
+                    // Ownership of detached fd passed into Go sing_tun
+                    pendingTunFd.set(-1)
+                    tunActive.set(true)
+
+                    activeConfig = cfg
+                    seenConnTraffic.clear()
+                    appTotals.clear()
+                    registerNetworkMonitor()
+
+                    val since = System.currentTimeMillis() / 1000L
+                    _runtimeState.value = RelayRuntimeState(
+                        connectionState = ConnectionState.Connected,
+                        connectedSinceEpochSec = since,
+                        activeProxyName = cfg.selectedProxyName,
+                        tunModeActive = true,
+                    )
+                    requestTileRefresh()
+                    appendLog("INFO", "Туннель запущен (VPN TUN / ${cfg.tunStack}): ${cfg.selectedProxyName}")
+                    updateNotification(
+                        title = "Подключено • ${cfg.selectedProxyName}",
+                        text = "Мониторинг трафика активен",
+                    )
+
+                    uidPublishJob = serviceScope.launch(Dispatchers.IO) {
+                        publishInstalledUids()
+                    }
+                    startTelemetryLoop()
+                    if (cfg.autoFailover) {
+                        startFailoverLoop()
+                    }
+                } catch (c: CancellationException) {
+                    withContext(NonCancellable) {
+                        closePendingTunFdIfUnowned()
+                    }
+                    throw c
+                } catch (t: Throwable) {
+                    val msg = t.message ?: "Не удалось запустить ядро Citrus"
+                    appendLog("ERROR", "Ошибка запуска VPN: $msg")
+                    withContext(NonCancellable) {
+                        teardownCoreLocked()
+                    }
+                    if (sessionGeneration.get() == startGen) {
+                        _runtimeState.value = RelayRuntimeState(
+                            connectionState = ConnectionState.Error(msg),
+                            activeProxyName = cfg.selectedProxyName,
+                            tunModeActive = true,
+                        )
+                        requestTileRefresh()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun establishTunInterface(cfg: LaunchConfig): Int {
+        val builder = Builder()
+            .setSession(getString(R.string.vpn_session_name))
+            .setMtu(TUN_MTU)
+            .setBlocking(false)
+            .addAddress("172.19.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer("172.19.0.2")
+
+        if (cfg.ipv6) {
+            builder
+                .addAddress("fdfe:dcba:9876::1", 126)
+                .addRoute("::", 0)
+                .addDnsServer("fdfe:dcba:9876::2")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+
+        builder.setConfigureIntent(
+            PendingIntent.getActivity(
+                this,
+                1001,
+                Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        )
+
+        SplitTunnelingManager.applySplitTunneling(builder, cfg.splitConfig, packageName)
+        builder.allowBypass()
+
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("Система отклонила создание TUN-интерфейса")
+        val detachedFd = pfd.detachFd()
+        pendingTunFd.set(detachedFd)
+        return detachedFd
+    }
+
+    private fun queryUid(
+        protocol: Int,
+        source: InetSocketAddress,
+        target: InetSocketAddress,
+    ): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return -1
+        return runCatching { cm.getConnectionOwnerUid(protocol, source, target) }.getOrDefault(-1)
+    }
+
+    private fun publishInstalledUids() {
+        runCatching {
+            val pm = packageManager
+            val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
+            val pairs = mutableListOf<Pair<Int, String>>()
+            val seenUids = hashSetOf<Int>()
+            packageLabels.clear()
+            for (pkg in packages) {
+                val appInfo = pkg.applicationInfo ?: continue
+                val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
+                    .getOrDefault(pkg.packageName)
+                packageLabels[pkg.packageName] = label
+                if (seenUids.add(appInfo.uid)) {
+                    pairs.add(appInfo.uid to pkg.packageName)
+                }
+            }
+            CitrusEngine.notifyInstalledAppsChanged(pairs)
+        }
+    }
+
+    private fun registerNetworkMonitor() {
+        unregisterNetworkMonitor()
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                val dns = linkProperties.dnsServers.mapNotNull { it.hostAddress }.map { "$it:53" }
+                if (dns.isNotEmpty()) {
+                    CitrusEngine.notifyDnsChanged(dns)
+                }
+            }
+
+            override fun onAvailable(network: Network) {
+                val dns = runCatching {
+                    cm.getLinkProperties(network)?.dnsServers
+                        ?.mapNotNull { it.hostAddress }
+                        ?.map { "$it:53" }
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+                if (dns.isNotEmpty()) {
+                    CitrusEngine.notifyDnsChanged(dns)
+                }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(req, cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkMonitor() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        }
+    }
+
+    private fun startTelemetryLoop() {
+        telemetryJob?.cancel()
+        telemetryJob = serviceScope.launch {
+            var tick = 0
+            while (isActive && _runtimeState.value.connectionState == ConnectionState.Connected) {
+                runCatching {
+                    val now = CitrusEngine.queryTrafficNow()
+                    val total = CitrusEngine.queryTrafficTotal()
+                    val snapshot = CitrusEngine.queryConnectionsSnapshot()
+
+                    val activeCounts = HashMap<String, Int>()
+                    for (conn in snapshot.connections) {
+                        val meta = conn.metadata
+                        val rawProc = meta?.process?.takeIf { it.isNotBlank() }
+                            ?: meta?.processPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                            ?: "Фоновые службы"
+                        val pkg = if (rawProc.contains('.')) rawProc else null
+                        val display = pkg?.let { packageLabels[it] } ?: rawProc
+                        val key = rawProc
+
+                        activeCounts[key] = (activeCounts[key] ?: 0) + 1
+                        val prev = seenConnTraffic[conn.id] ?: (0L to 0L)
+                        val dDown = (conn.download - prev.first).coerceAtLeast(0L)
+                        val dUp = (conn.upload - prev.second).coerceAtLeast(0L)
+                        seenConnTraffic[conn.id] = conn.download to conn.upload
+
+                        val acc = appTotals.getOrPut(key) { AppAccum(displayName = display) }
+                        acc.down += dDown
+                        acc.up += dUp
+                        if (acc.displayName.isBlank()) acc.displayName = display
+                    }
+
+                    val rows = appTotals.entries.map { (key, acc) ->
+                        AppTrafficRow(
+                            key = key,
+                            displayName = acc.displayName.ifBlank { key },
+                            packageName = key.takeIf { it.contains('.') },
+                            activeConnections = activeCounts[key] ?: 0,
+                            downBytes = acc.down,
+                            upBytes = acc.up,
+                        )
+                    }.sortedByDescending { it.downBytes + it.upBytes }
+
+                    val current = _runtimeState.value
+                    val next = current.copy(
+                        downloadBps = now.downloadBytes,
+                        uploadBps = now.uploadBytes,
+                        sessionDownBytes = total.downloadBytes,
+                        sessionUpBytes = total.uploadBytes,
+                        appTrafficRows = rows,
+                    )
+                    _runtimeState.value = next
+
+                    if (tick % 2 == 0) {
+                        updateNotification(
+                            title = "Подключено • ${next.activeProxyName}",
+                            text = formatNotificationStats(next),
+                        )
+                    }
+                }
+                tick++
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun startFailoverLoop() {
+        failoverJob?.cancel()
+        failoverJob = serviceScope.launch {
+            var consecutiveFails = 0
+            delay(4_000L)
+            while (isActive && _runtimeState.value.connectionState == ConnectionState.Connected) {
+                val proxy = _runtimeState.value.activeProxyName
+                if (proxy.isNotBlank()) {
+                    val delayMs = runCatching {
+                        CitrusEngine.healthCheckProxy("PROXY", proxy)
+                    }.getOrNull()
+
+                    if (delayMs != null && delayMs > 0) {
+                        consecutiveFails = 0
+                        _runtimeState.value = _runtimeState.value.copy(activeDelayMs = delayMs)
+                    } else {
+                        consecutiveFails++
+                        appendLog("WARN", "Автопинг $proxy: нет ответа ($consecutiveFails/3)")
+                        if (consecutiveFails >= 3) {
+                            consecutiveFails = 0
+                            attemptFailover(proxy)
+                        }
+                    }
+                }
+                delay(25_000L)
+            }
+        }
+    }
+
+    private suspend fun attemptFailover(failedProxy: String) {
+        val candidates = mutableListOf<Pair<String, Int>>()
+        runCatching {
+            CitrusEngine.healthCheckGroup("PROXY") { name, delayMs ->
+                if (name != failedProxy && delayMs != null && delayMs > 0) {
+                    synchronized(candidates) {
+                        candidates.add(name to delayMs)
+                    }
+                }
+            }
+        }
+        val best = synchronized(candidates) { candidates.minByOrNull { it.second } }
+        if (best != null && CitrusEngine.patchSelector("PROXY", best.first)) {
+            CitrusEngine.closeAllConnections()
+            activeConfig = activeConfig?.copy(selectedProxyName = best.first)
+            _runtimeState.value = _runtimeState.value.copy(
+                activeProxyName = best.first,
+                activeDelayMs = best.second,
+            )
+            appendLog("INFO", "Автопереключение failover -> ${best.first} (${best.second} мс)")
+            updateNotification(
+                title = "Подключено • ${best.first}",
+                text = formatNotificationStats(_runtimeState.value),
+            )
+        }
+    }
+
+    private fun startLogCollector() {
+        logJob?.cancel()
+        logJob = serviceScope.launch {
+            runCatching {
+                val ch = CitrusEngine.subscribeLogcat()
+                for (msg in ch) {
+                    appendLog(msg.level.name.uppercase(Locale.ROOT), msg.message)
+                }
+            }
+        }
+    }
+
+    private fun stopTunnelAndSelf() {
+        val stopGen = sessionGeneration.incrementAndGet()
+        _runtimeState.value = _runtimeState.value.copy(
+            connectionState = ConnectionState.Disconnecting,
+            downloadBps = 0L,
+            uploadBps = 0L,
+        )
+        requestTileRefresh()
+
+        telemetryJob?.cancel()
+        failoverJob?.cancel()
+        uidPublishJob?.cancel()
+        activeJob?.cancel()
+
+        serviceScope.launch(Dispatchers.IO) {
+            runtimeMutex.withLock {
+                withContext(NonCancellable) {
+                    teardownCoreLocked()
+                    if (sessionGeneration.get() == stopGen) {
+                        _runtimeState.value = RelayRuntimeState(
+                            connectionState = ConnectionState.Disconnected,
+                            tunModeActive = true,
+                        )
+                        requestTileRefresh()
+                        appendLog("INFO", "VPN остановлен")
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun teardownCoreLocked() {
+        unregisterNetworkMonitor()
+        if (tunActive.getAndSet(false)) {
+            runCatching { CitrusEngine.stopTun() }
+        }
+        runCatching { CitrusEngine.stopHttp() }
+        runCatching { CitrusEngine.reset() }
+        closePendingTunFdIfUnowned()
+    }
+
+    private fun closePendingTunFdIfUnowned() {
+        val fd = pendingTunFd.getAndSet(-1)
+        if (fd >= 0) {
+            runCatching {
+                ParcelFileDescriptor.adoptFd(fd).close()
+            }
+        }
+    }
+
+    private fun startForegroundSafe(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = getString(R.string.notification_channel_desc)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun updateNotification(title: String, text: String) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(NOTIFICATION_ID, buildNotification(title, text))
+    }
+
+    private fun buildNotification(title: String, text: String): Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            101,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            102,
+            buildStopIntent(this),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_qs_relay)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent)
+            .addAction(0, "Отключить", stopIntent)
+            .build()
+    }
+
+    private fun formatNotificationStats(state: RelayRuntimeState): String {
+        val down = Formatters.formatRate(state.downloadBps.toDouble())
+        val up = Formatters.formatRate(state.uploadBps.toDouble())
+        return "↓ $down  •  ↑ $up"
+    }
+
+    private fun requestTileRefresh() {
+        runCatching {
+            TileService.requestListeningState(
+                this,
+                ComponentName(this, RelayTileService::class.java),
+            )
+        }
+    }
+
+    companion object {
+        const val ACTION_START = "com.remontyash.relay.action.START_VPN"
+        const val ACTION_STOP = "com.remontyash.relay.action.STOP_VPN"
+        const val ACTION_SWITCH_PROXY = "com.remontyash.relay.action.SWITCH_PROXY"
+
+        const val EXTRA_PROFILE_DIR = "profile_dir"
+        const val EXTRA_PROXY_NAME = "proxy_name"
+        const val EXTRA_TUN_STACK = "tun_stack"
+        const val EXTRA_TUN_MODE = "tun_mode"
+        const val EXTRA_IPV6 = "ipv6"
+        const val EXTRA_BYPASS_LAN = "bypass_lan"
+        const val EXTRA_AUTO_FAILOVER = "auto_failover"
+        const val EXTRA_SPLIT_MODE = "split_mode"
+        const val EXTRA_SPLIT_PACKAGES = "split_packages"
+
+        private const val TUN_MTU = 9000
+        private const val CHANNEL_ID = "remontyash_relay_vpn"
+        private const val NOTIFICATION_ID = 2100
+        private const val MAX_LOG_ENTRIES = 240
+
+        private val _runtimeState = MutableStateFlow(RelayRuntimeState())
+        val runtimeState: StateFlow<RelayRuntimeState> = _runtimeState.asStateFlow()
+
+        private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
+        val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
+
+        fun appendLog(level: String, message: String) {
+            val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            val entry = LogEntry(stamp, level, message)
+            _logs.value = (_logs.value + entry).takeLast(MAX_LOG_ENTRIES)
+        }
+
+        fun clearLogs() {
+            _logs.value = emptyList()
+        }
+
+        fun buildStartIntent(
+            context: Context,
+            profileDir: File,
+            selectedProxyName: String,
+            tunStack: String,
+            tunMode: Boolean,
+            ipv6: Boolean,
+            bypassLan: Boolean,
+            autoFailover: Boolean,
+            splitMode: SplitTunnelMode,
+            splitPackages: Collection<String>,
+        ): Intent = Intent(context, RelayVpnService::class.java).apply {
+            action = ACTION_START
+            putExtra(EXTRA_PROFILE_DIR, profileDir.absolutePath)
+            putExtra(EXTRA_PROXY_NAME, selectedProxyName)
+            putExtra(EXTRA_TUN_STACK, tunStack)
+            putExtra(EXTRA_TUN_MODE, tunMode)
+            putExtra(EXTRA_IPV6, ipv6)
+            putExtra(EXTRA_BYPASS_LAN, bypassLan)
+            putExtra(EXTRA_AUTO_FAILOVER, autoFailover)
+            putExtra(EXTRA_SPLIT_MODE, splitMode.name)
+            putStringArrayListExtra(EXTRA_SPLIT_PACKAGES, ArrayList(splitPackages))
+        }
+
+        fun buildStopIntent(context: Context): Intent =
+            Intent(context, RelayVpnService::class.java).apply {
+                action = ACTION_STOP
+            }
+
+        fun buildSwitchProxyIntent(context: Context, proxyName: String): Intent =
+            Intent(context, RelayVpnService::class.java).apply {
+                action = ACTION_SWITCH_PROXY
+                putExtra(EXTRA_PROXY_NAME, proxyName)
+            }
+    }
+}

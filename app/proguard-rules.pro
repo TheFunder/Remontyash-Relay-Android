@@ -1,0 +1,5 @@
+-keep class com.github.kr328.clash.core.bridge.** { *; }
+-keep interface com.github.kr328.clash.core.bridge.** { *; }
+-keep class com.github.kr328.clash.core.model.** { *; }
+-keep class com.remontyash.relay.data.** { *; }
+-keepattributes *Annotation*

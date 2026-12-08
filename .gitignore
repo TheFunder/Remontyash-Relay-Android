@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+build/
+*/build/
+local.properties
+*.iml
+.idea/
+_refs/
+*.jks
+*.keystore
+keystore.properties
+*.apk
+.cxx/
+citrus-core/src/main/jniLibs/**/*.so
+app/src/main/assets/geo/*.dat
