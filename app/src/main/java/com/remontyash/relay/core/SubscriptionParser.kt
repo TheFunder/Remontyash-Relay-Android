@@ -62,9 +62,8 @@ object SubscriptionParser {
         }
 
         val attempts = listOf(
-            "RemontyashRelay/2.1.0 (Citrus; mihomo)" to true,
-            "clash-verge/v2.2.3" to false,
-            "v2rayN/6.45" to false,
+            "Mikan/1.0" to true,
+            "Mikan/1.0" to false,
         )
 
         var lastError = "Не удалось загрузить подписку"
@@ -166,7 +165,14 @@ object SubscriptionParser {
             }
         }
 
-        return out
+        return out.filterNot(::isAddonPlaceholder)
+    }
+
+    /** Заглушки аддона mikan-external-subs: 127.0.0.1:1 или имя с префиксом ⛔. */
+    private fun isAddonPlaceholder(node: ServerNode): Boolean {
+        val host = node.server.trim()
+        return node.name.trimStart().startsWith("\u26D4") ||
+            (node.port == 1 && (host == "127.0.0.1" || host == "localhost"))
     }
 
     private fun extractJsonNodes(

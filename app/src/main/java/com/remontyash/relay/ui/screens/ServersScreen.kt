@@ -135,27 +135,32 @@ fun ServersScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Серверы",
                         fontFamily = UnboundedFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 20.sp,
                         color = colors.text1,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                     Text(
-                        text = "Узлов: ${stored.nodes.size}  •  Подписок: ${stored.subscriptions.size}",
+                        text = "Узлов: ${stored.nodes.size} • Подписок: ${stored.subscriptions.size}",
                         fontFamily = MonoFamily,
                         fontSize = 11.sp,
                         color = colors.textMuted,
+                        maxLines = 1,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     SmallGlassAction(
                         icon = Icons.Default.Speed,
                         label = if (testingDelays) "..." else "Пинг",
@@ -509,7 +514,7 @@ private fun SmallGlassAction(
         } else {
             Icon(icon, contentDescription = null, tint = colors.text1, modifier = Modifier.size(14.dp))
         }
-        Text(label, fontFamily = GolosFamily, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = colors.text1)
+        Text(label, fontFamily = GolosFamily, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = colors.text1, maxLines = 1, softWrap = false)
     }
 }
 
@@ -530,7 +535,7 @@ private fun SmallAccentAction(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(icon, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(14.dp))
-        Text(label, fontFamily = GolosFamily, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colors.onAccent)
+        Text(label, fontFamily = GolosFamily, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colors.onAccent, maxLines = 1, softWrap = false)
     }
 }
 
