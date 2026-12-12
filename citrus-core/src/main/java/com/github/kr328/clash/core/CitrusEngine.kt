@@ -239,10 +239,13 @@ object CitrusEngine {
 
     private fun parseInetSocketAddress(raw: String): InetSocketAddress {
         val trimmed = raw.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 264) { "Invalid socket address length" }
         val lastColon = trimmed.lastIndexOf(':')
         require(lastColon > 0) { "Invalid socket address: $raw" }
         val host = trimmed.substring(0, lastColon).trim('[', ']')
-        val port = trimmed.substring(lastColon + 1).toInt()
+        require(host.isNotEmpty() && !host.any { it.isWhitespace() || it.isISOControl() }) { "Invalid socket host" }
+        val port = trimmed.substring(lastColon + 1).toIntOrNull()
+        require(port != null && port in 1..65535) { "Invalid socket port" }
         return InetSocketAddress(InetAddress.getByName(host), port)
     }
 }

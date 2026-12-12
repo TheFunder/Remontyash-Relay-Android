@@ -39,9 +39,18 @@ data class SubscriptionFetchResult(
 )
 
 object SubscriptionParser {
+    private const val MAX_SUBSCRIPTION_BYTES = 4 * 1024 * 1024
+    private const val MAX_PARSED_NODES = 1500
+    private const val MAX_JSON_DEPTH = 16
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+    }
+
+    private fun isValidServerHost(host: String): Boolean {
+        val trimmed = host.trim()
+        return trimmed.isNotEmpty() && !trimmed.contains('%') && !trimmed.any { it.isISOControl() || it.isWhitespace() }
     }
 
     private val httpClient by lazy {
@@ -63,7 +72,7 @@ object SubscriptionParser {
 
         val attempts = listOf(
             "Mikan/1.0" to true,
-            "Mikan/1.0" to false,
+            AppBrand.userAgent("2.1.2") to false,
         )
 
         var lastError = "Не удалось загрузить подписку"
@@ -78,14 +87,37 @@ object SubscriptionParser {
                         .header("X-Mikan-App", "kabosu/0.2.1-beta.1")
                         .header("X-Mikan-Features", "groups, conn")
                         .header("x-device-os", "android")
-                        .header("x-app-version", "2.1.0")
+                        .header("x-app-version", "2.1.2")
                 }
                 httpClient.newCall(builder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         lastError = "Сервер подписки вернул HTTP ${resp.code}"
                         return@use
                     }
-                    val body = resp.body?.string().orEmpty()
+                    val contentLen = resp.body?.contentLength() ?: -1L
+                    if (contentLen > MAX_SUBSCRIPTION_BYTES) {
+                        lastError = "Ответ сервера подписки слишком большой"
+                        return@use
+                    }
+                    val stream = resp.body?.byteStream()
+                    val body = if (stream != null) {
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var totalRead = 0
+                        while (true) {
+                            val read = stream.read(buf)
+                            if (read < 0) break
+                            totalRead += read
+                            if (totalRead > MAX_SUBSCRIPTION_BYTES) {
+                                lastError = "Ответ сервера подписки слишком большой"
+                                return@use
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toString(StandardCharsets.UTF_8.name())
+                    } else {
+                        ""
+                    }
                     val title = resp.header("profile-title")?.let(::decodeProfileTitle)
                     val isMikan = resp.headers.names().any { it.lowercase(Locale.ROOT).startsWith("x-mikan-") }
                     val mikanConn = resp.header("x-mikan-conn")?.trim()?.takeIf { it.isNotEmpty() }
@@ -115,13 +147,14 @@ object SubscriptionParser {
                     lastError = "Подписка загружена, но валидные узлы не найдены"
                 }
             } catch (e: Exception) {
-                lastError = "Ошибка загрузки: ${e.message ?: e.javaClass.simpleName}"
+                lastError = "Ошибка загрузки (${e.javaClass.simpleName})"
             }
         }
         return Result.failure(IllegalStateException(lastError))
     }
 
     fun parsePayload(payload: String, group: String = "Импорт"): List<ServerNode> {
+        if (payload.length > MAX_SUBSCRIPTION_BYTES) return emptyList()
         var trimmed = payload.trim().trimStart('\uFEFF').trim()
         if (trimmed.isEmpty()) return emptyList()
 
@@ -136,7 +169,7 @@ object SubscriptionParser {
             }
             val decoded = decodeBase64Any(trimmed)?.toString(StandardCharsets.UTF_8)
                 ?.trimStart('\uFEFF')?.trim()
-            if (decoded.isNullOrEmpty() || decoded == trimmed) {
+            if (decoded.isNullOrEmpty() || decoded == trimmed || decoded.length > MAX_SUBSCRIPTION_BYTES) {
                 return@repeat
             }
             trimmed = decoded
@@ -147,7 +180,7 @@ object SubscriptionParser {
 
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             runCatching { json.parseToJsonElement(trimmed) }.getOrNull()?.let { root ->
-                extractJsonNodes(root, group, out, seenIds)
+                extractJsonNodes(root, group, out, seenIds, depth = 0)
             }
         }
 
@@ -156,6 +189,7 @@ object SubscriptionParser {
         }
 
         for (rawLine in trimmed.lines()) {
+            if (out.size >= MAX_PARSED_NODES) break
             val clean = rawLine.trim().removePrefix("-").trim()
             if (clean.isEmpty() || clean.startsWith("#") || clean.startsWith("//")) continue
             parseUri(clean, group)?.let { node ->
@@ -165,7 +199,7 @@ object SubscriptionParser {
             }
         }
 
-        return out.filterNot(::isAddonPlaceholder)
+        return out.filterNot(::isAddonPlaceholder).take(MAX_PARSED_NODES)
     }
 
     /** Заглушки аддона mikan-external-subs: 127.0.0.1:1 или имя с префиксом ⛔. */
@@ -180,9 +214,14 @@ object SubscriptionParser {
         group: String,
         out: MutableList<ServerNode>,
         seenIds: MutableSet<String>,
+        depth: Int = 0,
     ) {
+        if (depth >= MAX_JSON_DEPTH || out.size >= MAX_PARSED_NODES) return
         when (el) {
-            is JsonArray -> el.forEach { extractJsonNodes(it, group, out, seenIds) }
+            is JsonArray -> for (child in el) {
+                if (out.size >= MAX_PARSED_NODES) break
+                extractJsonNodes(child, group, out, seenIds, depth + 1)
+            }
             is JsonPrimitive -> if (el.isString) {
                 parseUri(el.content.trim(), group)?.let { node ->
                     if (seenIds.add(node.id)) out.add(node)
@@ -196,9 +235,10 @@ object SubscriptionParser {
                     }
                 }
                 for (key in listOf("proxies", "outbounds", "nodes", "servers", "external_subs", "links", "data", "list")) {
-                    el[key]?.let { extractJsonNodes(it, group, out, seenIds) }
+                    if (out.size >= MAX_PARSED_NODES) break
+                    el[key]?.let { extractJsonNodes(it, group, out, seenIds, depth + 1) }
                 }
-                if (el.containsKey("type") && (el.containsKey("server") || el.containsKey("peers"))) {
+                if (out.size < MAX_PARSED_NODES && el.containsKey("type") && (el.containsKey("server") || el.containsKey("peers"))) {
                     parseStructuredOutbound(el, group)?.let { node ->
                         if (seenIds.add(node.id)) out.add(node)
                     }
@@ -352,7 +392,7 @@ object SubscriptionParser {
         val server = (obj["server"]?.asStr()
             ?: firstPeer?.get("address")?.asStr()
             ?: firstPeer?.get("server")?.asStr())
-            ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            ?.trim()?.takeIf(::isValidServerHost) ?: return null
         val port = (obj["server_port"] ?: obj["port"] ?: firstPeer?.get("port"))
             ?.asInt()?.takeIf { it in 1..65535 } ?: return null
 
@@ -682,16 +722,20 @@ object SubscriptionParser {
             val close = clean.indexOf(']')
             if (close <= 1) return null
             val host = clean.substring(1, close)
+            if (!isValidServerHost(host)) return null
             val after = clean.substring(close + 1)
-            val port = if (after.startsWith(":")) after.substring(1).toIntOrNull() else null
+            val port = if (after.startsWith(":")) after.substring(1).toIntOrNull()?.takeIf { it in 1..65535 } else null
+            if (after.startsWith(":") && port == null) return null
             host to port
         } else {
             val colon = clean.lastIndexOf(':')
             if (colon > 0 && clean.indexOf(':') == colon) {
                 val host = clean.substring(0, colon)
-                val port = clean.substring(colon + 1).toIntOrNull()
+                if (!isValidServerHost(host)) return null
+                val port = clean.substring(colon + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
                 host to port
             } else {
+                if (!isValidServerHost(clean)) return null
                 clean to null
             }
         }

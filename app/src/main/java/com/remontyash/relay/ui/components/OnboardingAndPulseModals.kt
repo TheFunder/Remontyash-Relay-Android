@@ -1,0 +1,721 @@
+package com.remontyash.relay.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.remontyash.relay.core.AppBrand
+import com.remontyash.relay.core.PulseSample
+import com.remontyash.relay.core.PulseStage
+import com.remontyash.relay.core.PulseState
+import com.remontyash.relay.data.AppSettings
+import com.remontyash.relay.data.GraphicsQuality
+import com.remontyash.relay.data.RoutingMode
+import com.remontyash.relay.ui.theme.GolosFamily
+import com.remontyash.relay.ui.theme.LocalRelayColors
+import com.remontyash.relay.ui.theme.MonoFamily
+import com.remontyash.relay.ui.theme.UnboundedFamily
+import java.util.Locale
+
+fun isVersionBefore300(version: String?): Boolean {
+    if (version == null) return false
+    val parts = version.trim()
+        .removePrefix("v")
+        .removePrefix("V")
+        .substringBefore('-')
+        .split('.')
+        .map { it.toIntOrNull() ?: 0 }
+    val maj = parts.getOrElse(0) { 0 }
+    return maj < 3
+}
+
+@Composable
+fun OnboardingModal(
+    settings: AppSettings,
+    onSetGraphicsQuality: (GraphicsQuality) -> Unit,
+    onSetRgbAccent: (Boolean) -> Unit,
+    onImportUriOrSub: (String) -> Unit,
+    onFinish: () -> Unit,
+    onLaunchPulse: () -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    val context = LocalContext.current
+    var step by remember { mutableIntStateOf(1) }
+    var rawInput by remember { mutableStateOf("") }
+    var clipboardHint by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onFinish,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            FrostedCard(
+                radius = 22.dp,
+                rgbAccent = true,
+                contentPadding = PaddingValues(20.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FrostedChip(text = "${AppBrand.NAME} • ${AppBrand.ELEMENT_SYMBOL}", accented = true)
+                        Text(
+                            text = "ШАГ $step ИЗ 3",
+                            fontFamily = MonoFamily,
+                            fontSize = 10.5.sp,
+                            color = colors.textMuted,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (i in 1..3) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = if (step == i) 22.dp else 8.dp, height = 5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (step >= i) colors.accent else colors.item)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                when (step) {
+                    1 -> {
+                        Text(
+                            text = "Добро пожаловать в ASTAT 3.0",
+                            fontFamily = UnboundedFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 19.sp,
+                            color = colors.text1,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Сатинированный Frosted Glass интерфейс на ядре Citrus и движок диагностики ASTAT Pulse. Выберите профиль графики:",
+                            fontFamily = GolosFamily,
+                            fontSize = 13.sp,
+                            color = colors.text2,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        SectionLabel("Режим рендера и GPU")
+                        Spacer(Modifier.height(6.dp))
+                        FrostedPillSwitch(
+                            options = GraphicsQuality.entries.map { it to it.label },
+                            selected = settings.graphicsQuality,
+                            onSelect = onSetGraphicsQuality,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        FrostedNested(
+                            radius = 14.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            onClick = { onSetRgbAccent(!settings.rgbAccentEnabled) },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Тонкая RGB-обводка (1px)",
+                                        fontFamily = GolosFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = colors.text1,
+                                    )
+                                    Text(
+                                        text = "Циан-фиолетовый акцент на фокусных элементах",
+                                        fontFamily = GolosFamily,
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted,
+                                    )
+                                }
+                                FrostedToggle(checked = settings.rgbAccentEnabled, onCheckedChange = onSetRgbAccent)
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            OutlinedButton(onClick = onFinish) {
+                                Text("Пропустить", fontFamily = GolosFamily, color = colors.text2)
+                            }
+                            Button(
+                                onClick = { step = 2 },
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                            ) {
+                                Text("Далее", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        Text(
+                            text = "Импорт подписки или ключа",
+                            fontFamily = UnboundedFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp,
+                            color = colors.text1,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Вставьте ссылку подписки (Mikan, Remnawave, Marzban) или URI узла (vless://, hy2://, trojan://).",
+                            fontFamily = GolosFamily,
+                            fontSize = 12.5.sp,
+                            color = colors.text2,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = rawInput,
+                            onValueChange = {
+                                rawInput = it
+                                clipboardHint = null
+                            },
+                            placeholder = { Text("https://... или vless://...", fontSize = 12.sp) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.glassBorder,
+                                focusedTextColor = colors.text1,
+                                unfocusedTextColor = colors.text1,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                                    if (clip.isBlank()) {
+                                        clipboardHint = "Буфер обмена пуст"
+                                    } else {
+                                        rawInput = clip
+                                        clipboardHint = "Подхвачено из буфера"
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Из буфера", fontFamily = GolosFamily, color = colors.accent, maxLines = 1)
+                            }
+                            Button(
+                                enabled = rawInput.isNotBlank(),
+                                onClick = {
+                                    onImportUriOrSub(rawInput)
+                                    step = 3
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Добавить", fontFamily = GolosFamily, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        clipboardHint?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(it, fontFamily = MonoFamily, fontSize = 11.sp, color = colors.accent)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            OutlinedButton(onClick = { step = 1 }) {
+                                Text("Назад", fontFamily = GolosFamily, color = colors.text2)
+                            }
+                            OutlinedButton(onClick = { step = 3 }) {
+                                Text("Настрою позже", fontFamily = GolosFamily, color = colors.text2)
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Text(
+                            text = "Калибровка канала ASTAT Pulse",
+                            fontFamily = UnboundedFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp,
+                            color = colors.text1,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Диагностика замерит прямой канал устройства (скорость, пинг, матрицу сервисов РФ/Global), чтобы сравнивать маршруты «До» и «После» по 10-балльной шкале.",
+                            fontFamily = GolosFamily,
+                            fontSize = 13.sp,
+                            color = colors.text2,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onFinish,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Открыть ASTAT", fontFamily = GolosFamily, color = colors.text1, maxLines = 1)
+                            }
+                            Button(
+                                onClick = onLaunchPulse,
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Запустить Pulse", fontFamily = GolosFamily, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WhatsNewModal(
+    onClose: () -> Unit,
+    onLaunchPulse: () -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    val items = remember {
+        listOf(
+            "Frosted Glass 3.0: матовый графит #11161D, сатиновое стекло и опциональная 1px RGB-обводка без потери FPS на Mali GPU.",
+            "ASTAT Pulse («До / После»): автодиагностика прямого канала и туннеля с оценкой по 10-балльной шкале и обезличенным отчётом.",
+            "Бесшовное обновление: ваш applicationId, подписки, серверы и настройки split-tunneling полностью сохранены.",
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            FrostedCard(
+                radius = 22.dp,
+                rgbAccent = true,
+                contentPadding = PaddingValues(20.dp),
+            ) {
+                FrostedChip(text = "ЧТО НОВОГО • V3.0.0", accented = true)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "ASTAT 3.0.0 • 85 At",
+                    fontFamily = UnboundedFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    color = colors.text1,
+                )
+                Spacer(Modifier.height(10.dp))
+                items.forEach { line ->
+                    FrostedNested(
+                        radius = 12.dp,
+                        contentPadding = PaddingValues(11.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(line, fontFamily = GolosFamily, fontSize = 12.5.sp, color = colors.text1)
+                    }
+                    Spacer(Modifier.height(7.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            onClose()
+                            onLaunchPulse()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Открыть Pulse", fontFamily = GolosFamily, color = colors.accent, maxLines = 1)
+                    }
+                    Button(
+                        onClick = onClose,
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Готово", fontFamily = GolosFamily, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PulseDiagnosticModal(
+    pulse: PulseState,
+    isConnected: Boolean,
+    routingMode: RoutingMode,
+    onRunFull: (Boolean) -> Unit,
+    onRunBaseline: () -> Unit,
+    onRunActive: () -> Unit,
+    onCancel: () -> Unit,
+    onReset: () -> Unit,
+    onSwitchNode: () -> Unit,
+    onEnableSmartRu: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    val context = LocalContext.current
+    var copiedReport by remember { mutableStateOf(false) }
+
+    val busy = pulse.stage == PulseStage.RUNNING_BASELINE ||
+        pulse.stage == PulseStage.SWITCHING_TO_ACTIVE ||
+        pulse.stage == PulseStage.RUNNING_ACTIVE
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            FrostedCard(
+                radius = 22.dp,
+                rgbAccent = true,
+                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier.heightIn(max = 640.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Speed, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ASTAT Pulse",
+                            fontFamily = UnboundedFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            color = colors.text1,
+                        )
+                        Text(
+                            text = "Диагностика канала «До / После»",
+                            fontFamily = MonoFamily,
+                            fontSize = 10.5.sp,
+                            color = colors.textMuted,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = colors.text2)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        enabled = !busy,
+                        onClick = { onRunFull(false) },
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (busy) "Идёт замер..." else "Полный тест «До / После»",
+                            fontFamily = GolosFamily,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = onRunBaseline,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Эталон (До)", fontFamily = GolosFamily, fontSize = 12.sp, maxLines = 1)
+                        }
+                        if (isConnected) {
+                            OutlinedButton(
+                                enabled = !busy,
+                                onClick = onRunActive,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Через туннель", fontFamily = GolosFamily, fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                        if (busy) {
+                            OutlinedButton(onClick = onCancel) {
+                                Text("Стоп", fontFamily = GolosFamily, fontSize = 12.sp, color = colors.danger)
+                            }
+                        } else if (pulse.baseline != null || pulse.active != null) {
+                            OutlinedButton(onClick = onReset) {
+                                Text("Сброс", fontFamily = GolosFamily, fontSize = 12.sp, color = colors.text2)
+                            }
+                        }
+                    }
+
+                    if (busy || pulse.currentStep.isNotBlank() || pulse.errorMessage != null) {
+                        FrostedNested(radius = 14.dp, contentPadding = PaddingValues(11.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = pulse.errorMessage ?: pulse.currentStep,
+                                    fontFamily = GolosFamily,
+                                    fontSize = 12.sp,
+                                    color = if (pulse.errorMessage != null) colors.danger else colors.text2,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${pulse.progressPct}%",
+                                    fontFamily = MonoFamily,
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { (pulse.progressPct / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = if (pulse.errorMessage != null) colors.danger else colors.accent,
+                                trackColor = colors.item,
+                            )
+                        }
+                    }
+
+                    pulse.verdict?.let { v ->
+                        val vColor = when {
+                            v.score >= 8.5 -> Color(0xFF34D399)
+                            v.score >= 6.8 -> colors.accent
+                            v.score >= 4.5 -> colors.warn
+                            else -> colors.danger
+                        }
+                        FrostedNested(radius = 16.dp, contentPadding = PaddingValues(13.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 68.dp, height = 58.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(colors.item)
+                                        .border(1.dp, vColor.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f", v.score),
+                                            fontFamily = MonoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 20.sp,
+                                            color = vColor,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                        )
+                                        Text("/ 10", fontFamily = MonoFamily, fontSize = 9.5.sp, color = colors.textMuted)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(v.headline, fontFamily = GolosFamily, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.text1)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(v.summary, fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.text2)
+                                }
+                            }
+                            if (v.findings.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                v.findings.forEach { finding ->
+                                    Text("• $finding", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
+                                }
+                            }
+                            if (v.hints.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    v.hints.forEach { hint ->
+                                        val isCopy = hint.actionKind == "copy_report"
+                                        OutlinedButton(
+                                            onClick = {
+                                                when (hint.actionKind) {
+                                                    "switch_node" -> {
+                                                        onDismiss()
+                                                        onSwitchNode()
+                                                    }
+                                                    "enable_smart_ru" -> {
+                                                        if (routingMode != RoutingMode.ALL_EXCEPT_RU) {
+                                                            onEnableSmartRu()
+                                                        }
+                                                    }
+                                                    "copy_report" -> {
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                        cm?.setPrimaryClip(ClipData.newPlainText("ASTAT Pulse Report", v.anonymizedReport))
+                                                        copiedReport = true
+                                                    }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = if (isCopy && copiedReport) "Скопировано" else hint.label,
+                                                fontFamily = GolosFamily,
+                                                fontSize = 11.5.sp,
+                                                color = if (isCopy) colors.text1 else colors.accent,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    PulseSampleCard(title = "До (Прямой канал)", sample = pulse.baseline, emptyText = "Запустите замер эталона")
+                    PulseSampleCard(title = "После (Активный маршрут)", sample = pulse.active, emptyText = "Подключите узел и запустите замер")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PulseSampleCard(title: String, sample: PulseSample?, emptyText: String) {
+    val colors = LocalRelayColors.current
+    FrostedNested(radius = 15.dp, contentPadding = PaddingValues(12.dp)) {
+        if (sample == null) {
+            SectionLabel(title)
+            Spacer(Modifier.height(4.dp))
+            Text(emptyText, fontFamily = GolosFamily, fontSize = 12.sp, color = colors.textMuted)
+        } else {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                SectionLabel(title)
+                FrostedChip(text = sample.countryCode ?: "—")
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = listOfNotNull(sample.modeLabel, sample.isp).joinToString(" • "),
+                fontFamily = GolosFamily,
+                fontSize = 11.5.sp,
+                color = colors.text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricMini("DL", sample.downloadMbps?.let { String.format(Locale.US, "%.1f Mbps", it) } ?: "—", Modifier.weight(1f))
+                MetricMini("UL", sample.uploadMbps?.let { String.format(Locale.US, "%.1f Mbps", it) } ?: "—", Modifier.weight(1f))
+                MetricMini("PING", sample.pingMs?.let { "$it ms" } ?: "—", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                sample.services.forEach { svc ->
+                    val okCol = if (svc.reachable) Color(0xFF34D399) else colors.danger
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(okCol.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "${svc.label}${svc.latencyMs?.let { " ${it}ms" }.orEmpty()}",
+                            fontFamily = MonoFamily,
+                            fontSize = 10.sp,
+                            color = okCol,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricMini(label: String, value: String, modifier: Modifier = Modifier) {
+    val colors = LocalRelayColors.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.item)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(label, fontFamily = MonoFamily, fontSize = 9.5.sp, color = colors.textMuted)
+        Text(
+            text = value,
+            fontFamily = MonoFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            color = colors.text1,
+            maxLines = 1,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+    }
+}

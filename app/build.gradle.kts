@@ -25,9 +25,9 @@ android {
         applicationId = "com.remontyash.relay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20101
-        versionName = "2.1.1"
-        setProperty("archivesBaseName", "RemontyashRelay-$versionName")
+        versionCode = 30000
+        versionName = "3.0.0"
+        setProperty("archivesBaseName", "ASTAT-$versionName")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

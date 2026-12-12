@@ -117,7 +117,7 @@ object GeoDatabaseManager {
     private fun downloadFileAtomic(url: String, dest: File, minBytes: Long) {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "RemontyashRelay/2.1.0")
+            .header("User-Agent", com.remontyash.relay.core.AppBrand.userAgent(com.remontyash.relay.BuildConfig.VERSION_NAME))
             .get()
             .build()
         val tmp = File(dest.parentFile, "${dest.name}.dl")

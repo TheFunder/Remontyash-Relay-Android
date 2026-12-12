@@ -21,7 +21,14 @@ class RelayRepository(context: Context) {
     fun loadState(): StoredRelayState {
         if (!stateFile.isFile) return StoredRelayState()
         return runCatching {
-            json.decodeFromString(StoredRelayState.serializer(), stateFile.readText())
+            val loaded = json.decodeFromString(StoredRelayState.serializer(), stateFile.readText())
+            if (loaded.settings.lastSeenVersion == null &&
+                (loaded.nodes.isNotEmpty() || loaded.subscriptions.isNotEmpty() || loaded.schemaVersion == 1)
+            ) {
+                loaded.copy(settings = loaded.settings.copy(lastSeenVersion = "2.1.2"))
+            } else {
+                loaded
+            }
         }.getOrDefault(StoredRelayState())
     }
 

@@ -17,7 +17,7 @@ enum class Protocol(val badge: String) {
 
 enum class RoutingMode(val label: String, val subtitle: String) {
     ALL_EXCEPT_RU("Умный обход (Без РФ)", "Прямой маршрут для банков и сервисов РФ"),
-    GLOBAL("Глобальный (Весь трафик)", "Весь трафик устройства через VPN"),
+    GLOBAL("Глобальный (Весь трафик)", "Весь трафик устройства через Relay"),
     ONLY_RU("Только РФ", "Туннелировать только российские сайты и IP"),
 }
 
@@ -40,6 +40,12 @@ enum class BackdropPreset(val id: String, val label: String) {
     THERMAL_THROTTLING("thermal", "Thermal Throttling"),
     CYBERDECK_CRT("cyberdeck", "Cyberdeck CRT"),
     SILICON_FROST("silicon", "Silicon Frost"),
+}
+
+enum class GraphicsQuality(val label: String) {
+    HIGH("Высокое"),
+    BALANCED("Баланс"),
+    LITE("Лёгкий"),
 }
 
 @Serializable
@@ -120,7 +126,10 @@ data class AppSettings(
     val backdropPreset: BackdropPreset = BackdropPreset.SPOTIFY_WRAPPED,
     val backdropIntensity: Int = 85,
     val backdropAnimated: Boolean = true,
-    val showMascot: Boolean = true,
+    val graphicsQuality: GraphicsQuality = GraphicsQuality.BALANCED,
+    val rgbAccentEnabled: Boolean = true,
+    val lastSeenVersion: String? = null,
+    val showMascot: Boolean = false,
     val snowEnabled: Boolean = true,
     val tunEnabled: Boolean = true,
     val routingMode: RoutingMode = RoutingMode.ALL_EXCEPT_RU,

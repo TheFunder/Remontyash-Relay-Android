@@ -25,6 +25,7 @@ object CitrusConfigBuilder {
         routing: RoutingMode,
         ipv6: Boolean = false,
         bypassLan: Boolean = true,
+        debugLogging: Boolean = false,
     ): BuiltCitrusConfig {
         val ordered = buildList {
             add(selected)
@@ -58,6 +59,9 @@ object CitrusConfigBuilder {
                 add(JsonPrimitive("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"))
                 add(JsonPrimitive("IP-CIDR,169.254.0.0/16,DIRECT,no-resolve"))
             }
+            if (!ipv6) {
+                add(JsonPrimitive("IP-CIDR6,::/0,REJECT,no-resolve"))
+            }
             when (routing) {
                 RoutingMode.ALL_EXCEPT_RU -> {
                     add(JsonPrimitive("GEOSITE,category-ru,DIRECT"))
@@ -78,7 +82,7 @@ object CitrusConfigBuilder {
         val root = linkedMapOf<String, JsonElement>(
             "allow-lan" to JsonPrimitive(false),
             "mode" to JsonPrimitive("rule"),
-            "log-level" to JsonPrimitive("info"),
+            "log-level" to JsonPrimitive(if (debugLogging) "info" else "warning"),
             "ipv6" to JsonPrimitive(ipv6),
             "geodata-mode" to JsonPrimitive(true),
             "geo-auto-update" to JsonPrimitive(false),
@@ -123,7 +127,7 @@ object CitrusConfigBuilder {
                     "enable" to JsonPrimitive(true),
                     "ipv6" to JsonPrimitive(ipv6),
                     "use-hosts" to JsonPrimitive(false),
-                    "respect-rules" to JsonPrimitive(false),
+                    "respect-rules" to JsonPrimitive(true),
                     "cache-algorithm" to JsonPrimitive("arc"),
                     "enhanced-mode" to JsonPrimitive("fake-ip"),
                     "fake-ip-range" to JsonPrimitive("198.18.0.1/16"),
@@ -144,7 +148,9 @@ object CitrusConfigBuilder {
                     "nameserver" to JsonArray(
                         listOf("https://1.1.1.1/dns-query", "https://dns.quad9.net/dns-query").map(::JsonPrimitive)
                     ),
-                    "fallback" to JsonArray(listOf("1.1.1.1", "8.8.8.8", "77.88.8.8").map(::JsonPrimitive)),
+                    "fallback" to JsonArray(
+                        listOf("https://1.1.1.1/dns-query", "https://dns.quad9.net/dns-query").map(::JsonPrimitive)
+                    ),
                     "nameserver-policy" to JsonObject(
                         mapOf(
                             "geosite:category-ru" to JsonArray(listOf("77.88.8.8", "77.88.8.1").map(::JsonPrimitive))

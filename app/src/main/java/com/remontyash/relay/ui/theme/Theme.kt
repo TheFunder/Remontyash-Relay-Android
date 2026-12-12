@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.remontyash.relay.R
+import com.remontyash.relay.data.GraphicsQuality
 
 val UnboundedFamily = FontFamily(
     Font(R.font.unbounded_semibold, FontWeight.SemiBold),
@@ -64,41 +65,41 @@ data class RelayColors(
 
 val DarkRelayColors = RelayColors(
     dark = true,
-    bgBase = Color(0xFF081618),
-    card1 = Color(0x7A12161D),
-    card2 = Color(0x8A181E28),
-    control = Color(0xAD222832),
-    input = Color(0xD90E1014),
-    chip = Color(0xEB262A33),
-    chipFg = Color(0xFFD1D5DB),
-    modal = Color(0xF214161B),
+    bgBase = Color(0xFF11161D),
+    card1 = Color(0x5219222E),
+    card2 = Color(0x451D2735),
+    control = Color(0x8A232D3B),
+    input = Color(0xD90E1218),
+    chip = Color(0x99262E3C),
+    chipFg = Color(0xFFCBD5E1),
+    modal = Color(0xF211161D),
     item = Color(0x0DFFFFFF),
-    pillTrack = Color(0xE614161C),
-    toggleOff = Color(0xFF323640),
+    pillTrack = Color(0xD90E1218),
+    toggleOff = Color(0xFF2C3442),
     text1 = Color(0xFFF8FAFC),
-    text2 = Color(0xFF9CA3AF),
-    textMuted = Color(0xFF8A93A2),
-    accent = Color(0xFF10B981),
-    accentDot = Color(0xFF34D399),
-    accentSoft = Color(0x2410B981),
-    onAccent = Color(0xFF05140E),
-    rowSelected = Color(0x2E10B981),
-    mutedBtnBg = Color(0xFF1D4D3E),
-    mutedBtnFg = Color(0xFFECFDF5),
+    text2 = Color(0xFFA3B1C2),
+    textMuted = Color(0xFF7C8B9E),
+    accent = Color(0xFF22D3EE),
+    accentDot = Color(0xFF67E8F9),
+    accentSoft = Color(0x2622D3EE),
+    onAccent = Color(0xFF04131A),
+    rowSelected = Color(0x2922D3EE),
+    mutedBtnBg = Color(0xFF134E5E),
+    mutedBtnFg = Color(0xFFECFEFF),
     warn = Color(0xFFF59E0B),
     danger = Color(0xFFF87171),
-    glassBorder = Color(0x29FFFFFF),
-    glassHighlight = Color(0x33FFFFFF),
+    glassBorder = Color(0x1FFFFFFF),
+    glassHighlight = Color(0x2BFFFFFF),
 )
 
 val LightRelayColors = RelayColors(
     dark = false,
-    bgBase = Color(0xFFE0EEF4),
-    card1 = Color(0x94FFFFFF),
-    card2 = Color(0xA6F8FAFC),
-    control = Color(0xC7E2E8F0),
-    input = Color(0xE6FFFFFF),
-    chip = Color(0xF2E2E8F0),
+    bgBase = Color(0xFFE7EFF6),
+    card1 = Color(0x9EE8F1F8),
+    card2 = Color(0x88FFFFFF),
+    control = Color(0xC7E2EAF3),
+    input = Color(0xEBFFFFFF),
+    chip = Color(0xF2E2EAF3),
     chipFg = Color(0xFF334155),
     modal = Color(0xF5F8FAFC),
     item = Color(0x0F0F172A),
@@ -107,24 +108,28 @@ val LightRelayColors = RelayColors(
     text1 = Color(0xFF0F172A),
     text2 = Color(0xFF475569),
     textMuted = Color(0xFF64748B),
-    accent = Color(0xFF10B981),
-    accentDot = Color(0xFF34D399),
-    accentSoft = Color(0x2110B981),
-    onAccent = Color(0xFF05140E),
-    rowSelected = Color(0x2910B981),
-    mutedBtnBg = Color(0xFF1D4D3E),
-    mutedBtnFg = Color(0xFFECFDF5),
+    accent = Color(0xFF0891B2),
+    accentDot = Color(0xFF06B6D4),
+    accentSoft = Color(0x210891B2),
+    onAccent = Color(0xFFFFFFFF),
+    rowSelected = Color(0x260891B2),
+    mutedBtnBg = Color(0xFF0E7490),
+    mutedBtnFg = Color(0xFFECFEFF),
     warn = Color(0xFFD97706),
     danger = Color(0xFFDC2626),
-    glassBorder = Color(0xBDFFFFFF),
-    glassHighlight = Color(0xE6FFFFFF),
+    glassBorder = Color(0xBFFFFFFF),
+    glassHighlight = Color(0xEBFFFFFF),
 )
 
 val LocalRelayColors = staticCompositionLocalOf { DarkRelayColors }
+val LocalGraphicsQuality = staticCompositionLocalOf { GraphicsQuality.BALANCED }
+val LocalRgbAccent = staticCompositionLocalOf { true }
 
 @Composable
 fun RemontyashTheme(
     darkTheme: Boolean = true,
+    graphicsQuality: GraphicsQuality = GraphicsQuality.BALANCED,
+    rgbAccentEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val relayColors = if (darkTheme) DarkRelayColors else LightRelayColors
@@ -181,7 +186,11 @@ fun RemontyashTheme(
         ),
     )
 
-    CompositionLocalProvider(LocalRelayColors provides relayColors) {
+    CompositionLocalProvider(
+        LocalRelayColors provides relayColors,
+        LocalGraphicsQuality provides graphicsQuality,
+        LocalRgbAccent provides rgbAccentEnabled,
+    ) {
         MaterialTheme(
             colorScheme = m3Scheme,
             typography = typography,

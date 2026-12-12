@@ -4,12 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,12 +48,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.AppTrafficRow
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.InstalledAppInfo
@@ -70,13 +73,34 @@ import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.vpn.RelayRuntimeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 private const val MAX_RATE_BYTES = 20.0 * 1024.0 * 1024.0
+
+private object AppIconCache {
+    private val cache = LruCache<String, ImageBitmap>(128)
+
+    fun get(pkg: String): ImageBitmap? = synchronized(cache) { cache.get(pkg) }
+
+    suspend fun load(context: android.content.Context, pkg: String): ImageBitmap? {
+        get(pkg)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val drawable = context.packageManager.getApplicationIcon(pkg)
+                val bmp = drawableToBitmap(drawable).asImageBitmap()
+                synchronized(cache) { cache.put(pkg, bmp) }
+                bmp
+            }.getOrNull()
+        }
+    }
+}
 
 @Composable
 fun TrafficScreen(
     stored: StoredRelayState,
-    runtime: RelayRuntimeState,
+    runtimeFlow: StateFlow<RelayRuntimeState>,
     installedApps: List<InstalledAppInfo>,
     initialSubTab: Int = 0,
     onSetSplitMode: (SplitTunnelMode) -> Unit,
@@ -85,14 +109,161 @@ fun TrafficScreen(
 ) {
     val colors = LocalRelayColors.current
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
-    var appSearch by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
 
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Трафик и приложения",
+            fontFamily = UnboundedFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 20.sp,
+            color = colors.text1,
+        )
+        Spacer(Modifier.height(10.dp))
+        FrostedPillSwitch(
+            options = listOf(0 to "Статистика", 1 to "Split-Tunneling"),
+            selected = subTab,
+            onSelect = { subTab = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+
+        if (subTab == 0) {
+            TrafficStatsSection(runtimeFlow = runtimeFlow, modifier = Modifier.fillMaxSize())
+        } else {
+            SplitTunnelingSection(
+                stored = stored,
+                installedApps = installedApps,
+                onSetSplitMode = onSetSplitMode,
+                onToggleAppSplit = onToggleAppSplit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrafficStatsSection(
+    runtimeFlow: StateFlow<RelayRuntimeState>,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalRelayColors.current
+    val runtime by runtimeFlow.collectAsStateWithLifecycle()
     val smoothDown by animateFloatAsState(runtime.downloadBps.toFloat(), tween(420), label = "tr_down")
     val smoothUp by animateFloatAsState(runtime.uploadBps.toFloat(), tween(420), label = "tr_up")
     val topBytes = remember(runtime.appTrafficRows) {
         runtime.appTrafficRows.maxOfOrNull { it.downBytes + it.upBytes }?.coerceAtLeast(1L) ?: 1L
     }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 108.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RateCard(
+                    icon = Icons.Default.ArrowDownward,
+                    label = "Приём",
+                    value = Formatters.formatRate(smoothDown.toDouble()),
+                    tint = colors.accent,
+                    progress = (smoothDown / MAX_RATE_BYTES).toFloat().coerceIn(0f, 1f),
+                    modifier = Modifier.weight(1f),
+                )
+                RateCard(
+                    icon = Icons.Default.ArrowUpward,
+                    label = "Отдача",
+                    value = Formatters.formatRate(smoothUp.toDouble()),
+                    tint = colors.text2,
+                    progress = (smoothUp / MAX_RATE_BYTES).toFloat().coerceIn(0f, 1f),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        item {
+            FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
+                SectionLabel("Итоги сессии")
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text("Скачано", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
+                        Text(
+                            text = Formatters.formatBytes(runtime.sessionDownBytes),
+                            fontFamily = MonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = colors.accent,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Отдано", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
+                        Text(
+                            text = Formatters.formatBytes(runtime.sessionUpBytes),
+                            fontFamily = MonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = colors.text1,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Всего", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
+                        Text(
+                            text = Formatters.formatBytes(runtime.sessionDownBytes + runtime.sessionUpBytes),
+                            fontFamily = MonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = colors.text1,
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionLabel("Трафик приложений за сессию (${runtime.appTrafficRows.size})")
+        }
+
+        if (runtime.appTrafficRows.isEmpty()) {
+            item {
+                FrostedCard(radius = 20.dp, contentPadding = PaddingValues(18.dp)) {
+                    Text(
+                        text = "Подключите VPN и откройте любое приложение — здесь появится живой учёт трафика по процессам.",
+                        fontFamily = GolosFamily,
+                        fontSize = 13.sp,
+                        color = colors.textMuted,
+                    )
+                }
+            }
+        } else {
+            items(runtime.appTrafficRows, key = { it.key }) { row ->
+                AppTrafficItemRow(row = row, maxBytes = topBytes)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitTunnelingSection(
+    stored: StoredRelayState,
+    installedApps: List<InstalledAppInfo>,
+    onSetSplitMode: (SplitTunnelMode) -> Unit,
+    onToggleAppSplit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalRelayColors.current
+    var appSearch by remember { mutableStateOf("") }
+    var showSystem by remember { mutableStateOf(false) }
 
     val selectedSplitSet = remember(stored.settings.splitTunnelPackages) {
         stored.settings.splitTunnelPackages.toSet()
@@ -107,185 +278,77 @@ fun TrafficScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 108.dp),
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Text(
-                text = "Трафик и приложения",
-                fontFamily = UnboundedFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 20.sp,
-                color = colors.text1,
-            )
-            Spacer(Modifier.height(10.dp))
-            FrostedPillSwitch(
-                options = listOf(0 to "Статистика", 1 to "Split-Tunneling"),
-                selected = subTab,
-                onSelect = { subTab = it },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        if (subTab == 0) {
-            item {
+            FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
+                SectionLabel("Режим Split-Tunneling")
+                Spacer(Modifier.height(8.dp))
+                Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    FrostedPillSwitch(
+                        options = SplitTunnelMode.entries.map { it to it.label },
+                        selected = stored.settings.splitTunnelMode,
+                        onSelect = onSetSplitMode,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = when (stored.settings.splitTunnelMode) {
+                        SplitTunnelMode.DISABLED -> "Весь трафик всех приложений проходит через ${AppBrand.NAME}."
+                        SplitTunnelMode.ALLOW_LIST -> "Только выбранные приложения используют VPN. Остальные идут напрямую."
+                        SplitTunnelMode.DISALLOW_LIST -> "Выбранные приложения (например, банки или игры) идут в обход VPN напрямую."
+                    },
+                    fontFamily = GolosFamily,
+                    fontSize = 12.sp,
+                    color = colors.text2,
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    RateCard(
-                        icon = Icons.Default.ArrowDownward,
-                        label = "Приём",
-                        value = Formatters.formatRate(smoothDown.toDouble()),
-                        tint = colors.accent,
-                        progress = (smoothDown / MAX_RATE_BYTES).toFloat().coerceIn(0f, 1f),
-                        modifier = Modifier.weight(1f),
-                    )
-                    RateCard(
-                        icon = Icons.Default.ArrowUpward,
-                        label = "Отдача",
-                        value = Formatters.formatRate(smoothUp.toDouble()),
-                        tint = colors.text2,
-                        progress = (smoothUp / MAX_RATE_BYTES).toFloat().coerceIn(0f, 1f),
-                        modifier = Modifier.weight(1f),
-                    )
+                    Text("Показывать системные приложения", fontFamily = GolosFamily, fontSize = 13.sp, color = colors.text1)
+                    FrostedToggle(checked = showSystem, onCheckedChange = { showSystem = it })
                 }
-            }
-
-            item {
-                FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
-                    SectionLabel("Итоги сессии")
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column {
-                            Text("Скачано", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
-                            Text(
-                                text = Formatters.formatBytes(runtime.sessionDownBytes),
-                                fontFamily = MonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = colors.accent,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Отдано", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
-                            Text(
-                                text = Formatters.formatBytes(runtime.sessionUpBytes),
-                                fontFamily = MonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = colors.text1,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("Всего", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
-                            Text(
-                                text = Formatters.formatBytes(runtime.sessionDownBytes + runtime.sessionUpBytes),
-                                fontFamily = MonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = colors.text1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
-                SectionLabel("Трафик приложений за сессию (${runtime.appTrafficRows.size})")
-            }
-
-            if (runtime.appTrafficRows.isEmpty()) {
-                item {
-                    FrostedCard(radius = 20.dp, contentPadding = PaddingValues(18.dp)) {
-                        Text(
-                            text = "Подключите VPN и откройте любое приложение — здесь появится живой учёт трафика по процессам.",
-                            fontFamily = GolosFamily,
-                            fontSize = 13.sp,
-                            color = colors.textMuted,
-                        )
-                    }
-                }
-            } else {
-                items(runtime.appTrafficRows, key = { it.key }) { row ->
-                    AppTrafficItemRow(row = row, maxBytes = topBytes)
-                }
-            }
-        } else {
-            item {
-                FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
-                    SectionLabel("Режим Split-Tunneling")
-                    Spacer(Modifier.height(8.dp))
-                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        FrostedPillSwitch(
-                            options = SplitTunnelMode.entries.map { it to it.label },
-                            selected = stored.settings.splitTunnelMode,
-                            onSelect = onSetSplitMode,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = when (stored.settings.splitTunnelMode) {
-                            SplitTunnelMode.DISABLED -> "Весь трафик всех приложений проходит через Remontyash Relay."
-                            SplitTunnelMode.ALLOW_LIST -> "Только выбранные приложения используют VPN. Остальные идут напрямую."
-                            SplitTunnelMode.DISALLOW_LIST -> "Выбранные приложения (например, банки или игры) идут в обход VPN напрямую."
-                        },
-                        fontFamily = GolosFamily,
-                        fontSize = 12.sp,
-                        color = colors.text2,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Показывать системные приложения", fontFamily = GolosFamily, fontSize = 13.sp, color = colors.text1)
-                        FrostedToggle(checked = showSystem, onCheckedChange = { showSystem = it })
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = appSearch,
-                        onValueChange = { appSearch = it },
-                        singleLine = true,
-                        placeholder = { Text("Поиск приложения или пакета...", fontFamily = GolosFamily, fontSize = 13.sp, color = colors.textMuted) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp)) },
-                        trailingIcon = {
-                            if (appSearch.isNotEmpty()) {
-                                IconButton(onClick = { appSearch = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Очистить", tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = appSearch,
+                    onValueChange = { appSearch = it },
+                    singleLine = true,
+                    placeholder = { Text("Поиск приложения или пакета...", fontFamily = GolosFamily, fontSize = 13.sp, color = colors.textMuted) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (appSearch.isNotEmpty()) {
+                            IconButton(onClick = { appSearch = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Очистить", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                             }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colors.input,
-                            unfocusedContainerColor = colors.input,
-                            focusedBorderColor = colors.accent,
-                            unfocusedBorderColor = colors.glassBorder,
-                            focusedTextColor = colors.text1,
-                            unfocusedTextColor = colors.text1,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            items(filteredApps, key = { it.packageName }) { app ->
-                val checked = app.packageName in selectedSplitSet
-                SplitAppRow(
-                    app = app,
-                    checked = checked,
-                    enabled = stored.settings.splitTunnelMode != SplitTunnelMode.DISABLED,
-                    onToggle = { onToggleAppSplit(app.packageName) },
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.input,
+                        unfocusedContainerColor = colors.input,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.glassBorder,
+                        focusedTextColor = colors.text1,
+                        unfocusedTextColor = colors.text1,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+
+        items(filteredApps, key = { it.packageName }) { app ->
+            val checked = app.packageName in selectedSplitSet
+            SplitAppRow(
+                app = app,
+                checked = checked,
+                enabled = stored.settings.splitTunnelMode != SplitTunnelMode.DISABLED,
+                onToggle = { onToggleAppSplit(app.packageName) },
+            )
         }
     }
 }
@@ -432,15 +495,15 @@ private fun SplitAppRow(
 private fun AppPackageIcon(packageName: String?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = LocalRelayColors.current
-    val bitmap = remember(packageName) {
-        if (packageName.isNullOrBlank()) null
-        else runCatching {
-            drawableToBitmap(context.packageManager.getApplicationIcon(packageName))
-        }.getOrNull()
+    var bitmap by remember(packageName) { mutableStateOf(packageName?.let { AppIconCache.get(it) }) }
+    LaunchedEffect(packageName) {
+        if (!packageName.isNullOrBlank() && bitmap == null) {
+            bitmap = AppIconCache.load(context, packageName)
+        }
     }
     if (bitmap != null) {
         Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = bitmap!!,
             contentDescription = null,
             modifier = modifier.clip(RoundedCornerShape(8.dp)),
         )
@@ -457,9 +520,13 @@ private fun AppPackageIcon(packageName: String?, modifier: Modifier = Modifier) 
 }
 
 private fun drawableToBitmap(drawable: Drawable): Bitmap {
-    if (drawable is BitmapDrawable && drawable.bitmap != null) return drawable.bitmap
-    val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 72
-    val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 72
+    if (drawable is BitmapDrawable && drawable.bitmap != null) {
+        val src = drawable.bitmap
+        if (src.width <= 72 && src.height <= 72) return src
+        return Bitmap.createScaledBitmap(src, 72, 72, true)
+    }
+    val w = drawable.intrinsicWidth.coerceIn(1, 72)
+    val h = drawable.intrinsicHeight.coerceIn(1, 72)
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     drawable.setBounds(0, 0, canvas.width, canvas.height)

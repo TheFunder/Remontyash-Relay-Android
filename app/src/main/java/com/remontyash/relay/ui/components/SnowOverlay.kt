@@ -4,10 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,6 +13,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.remontyash.relay.data.GraphicsQuality
+import com.remontyash.relay.ui.theme.LocalGraphicsQuality
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -41,12 +45,14 @@ private data class Flake(
     val driftWeight: Float,
 )
 
-private const val POOL_SIZE = 160
+private const val POOL_SIZE = 100
 private const val DRIFT_BINS = 140
 private const val RENDER_SAMPLES = 96
 private const val MAX_DRIFT_DP = 76f
 private const val TARGET_ACCUM_SECONDS = 18_000f
 private const val TAU = (PI * 2.0).toFloat()
+private val KERNEL_OFFSETS = intArrayOf(-3, -2, -1, 0, 1, 2, 3)
+private val KERNEL_WEIGHTS = floatArrayOf(0.07f, 0.13f, 0.19f, 0.22f, 0.19f, 0.13f, 0.07f)
 
 private class DeterministicRng(seed: Int) {
     private var state = seed.toUInt()
@@ -135,9 +141,9 @@ private class SnowSimulation {
         )
     }
 
-    fun step(dtRaw: Float, widthPx: Float, heightPx: Float, density: Float) {
+    fun step(dtRaw: Float, widthPx: Float, heightPx: Float, density: Float, maxFlakes: Int) {
         if (widthPx < 100f || heightPx < 100f) return
-        val dt = dtRaw.coerceIn(0f, 0.05f)
+        val dt = dtRaw.coerceIn(0f, 0.08f)
         elapsed += dt
 
         val t = elapsed
@@ -153,7 +159,8 @@ private class SnowSimulation {
         val dir = if (sin(t * (TAU / 240f)) >= -0.35f) 1f else -0.85f
         windVx = calmBreeze * (1f - storm) + dir * blizzardWind * storm
 
-        val activeCount = (72 + (POOL_SIZE - 72) * storm).roundToInt().coerceIn(1, POOL_SIZE)
+        val minFlakes = (maxFlakes * 0.48f).roundToInt().coerceAtLeast(12)
+        val activeCount = (minFlakes + (maxFlakes - minFlakes) * storm).roundToInt().coerceIn(1, POOL_SIZE)
         val refW = maxOf(widthPx, 480f)
         val refH = maxOf(heightPx, 640f)
         val maxDriftPx = min(heightPx * 0.16f, MAX_DRIFT_DP * density)
@@ -194,10 +201,9 @@ private class SnowSimulation {
             0.46f * abs(cos(x * TAU * 1.45f - 0.6f)) +
             0.34f * (abs(x - 0.5f) * 2f).pow(1.4f)
         val amount = baseDeposit * (0.72f + 0.58f * stormIntensity) * weight * duneShape * 7.5f
-        val kernel = arrayOf(-3 to 0.07f, -2 to 0.13f, -1 to 0.19f, 0 to 0.22f, 1 to 0.19f, 2 to 0.13f, 3 to 0.07f)
-        for ((offset, kw) in kernel) {
-            val idx = (center + offset).coerceIn(0, DRIFT_BINS - 1)
-            drifts[idx] = min(drifts[idx] + amount * kw, maxDrift)
+        for (i in KERNEL_OFFSETS.indices) {
+            val idx = (center + KERNEL_OFFSETS[i]).coerceIn(0, DRIFT_BINS - 1)
+            drifts[idx] = min(drifts[idx] + amount * KERNEL_WEIGHTS[i], maxDrift)
         }
     }
 
@@ -236,43 +242,65 @@ fun SnowOverlay(
     modifier: Modifier = Modifier,
 ) {
     if (!enabled) return
+    val quality = LocalGraphicsQuality.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val maxFlakes = when (quality) {
+        GraphicsQuality.HIGH -> POOL_SIZE
+        GraphicsQuality.BALANCED -> 55
+        GraphicsQuality.LITE -> 24
+    }
+    val frameStepNs = when (quality) {
+        GraphicsQuality.HIGH -> 22_000_000L
+        GraphicsQuality.BALANCED -> 33_000_000L
+        GraphicsQuality.LITE -> 50_000_000L
+    }
+
     val sim = remember { SnowSimulation() }
-    var frameTick by remember { mutableLongStateOf(0L) }
+    val frameTickState = remember { mutableLongStateOf(0L) }
     val dims = remember { FloatArray(3) }
 
     LaunchedEffect(resetToken) {
         if (resetToken > 0) sim.clearDrifts()
     }
 
-    LaunchedEffect(enabled) {
-        var lastNs = withFrameNanos { it }
-        while (enabled) {
-            val frameNs = withFrameNanos { it }
-            val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            lastNs = frameNs
-            val w = dims[0]
-            val h = dims[1]
-            val d = dims[2]
-            if (w > 0f && h > 0f && d > 0f) {
-                sim.step(dt, w, h, d)
-                frameTick = frameNs
+    LaunchedEffect(lifecycleOwner, enabled, quality) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastNs = withFrameNanos { it }
+            var accNs = 0L
+            while (enabled) {
+                val frameNs = withFrameNanos { it }
+                val rawDeltaNs = (frameNs - lastNs).coerceAtLeast(0L)
+                lastNs = frameNs
+                accNs += rawDeltaNs
+                if (accNs < frameStepNs) continue
+
+                val dt = (accNs / 1_000_000_000f).coerceIn(0f, 0.08f)
+                accNs = 0L
+                val w = dims[0]
+                val h = dims[1]
+                val d = dims[2]
+                if (w > 0f && h > 0f && d > 0f) {
+                    sim.step(dt, w, h, d, maxFlakes)
+                    frameTickState.longValue = frameNs
+                }
             }
         }
     }
 
     val driftPath = remember { Path() }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
         dims[0] = size.width
         dims[1] = size.height
         dims[2] = density
 
-        // Read frameTick so Compose re-draws smoothly at display refresh rate
-        frameTick
+        // Read frameTick inside draw phase so Compose skips recomposition at 30-45fps
+        frameTickState.longValue
 
         val width = size.width
         val height = size.height
-        val active = (72 + (POOL_SIZE - 72) * sim.stormIntensity).roundToInt().coerceIn(1, POOL_SIZE)
+        val minFlakes = (maxFlakes * 0.48f).roundToInt().coerceAtLeast(12)
+        val active = (minFlakes + (maxFlakes - minFlakes) * sim.stormIntensity).roundToInt().coerceIn(1, POOL_SIZE)
         val storm = sim.stormIntensity
         val baseColor = if (dark) Color(234, 244, 255) else Color(255, 255, 255)
 

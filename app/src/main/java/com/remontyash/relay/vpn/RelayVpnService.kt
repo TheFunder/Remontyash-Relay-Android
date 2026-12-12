@@ -160,7 +160,7 @@ class RelayVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        appendLog("WARN", "Система отозвала разрешение VPN")
+        appendLog("WARN", "Система отозвала разрешение туннеля")
         stopTunnelAndSelf()
         super.onRevoke()
     }
@@ -171,7 +171,11 @@ class RelayVpnService : VpnService() {
         failoverJob?.cancel()
         uidPublishJob?.cancel()
         activeJob?.cancel()
-        unregisterNetworkMonitor()
+        if (tunActive.get() || pendingTunFd.get() >= 0) {
+            runCatching { teardownCoreLocked() }
+        } else {
+            unregisterNetworkMonitor()
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -231,9 +235,11 @@ class RelayVpnService : VpnService() {
                     }
 
                     val fd = establishTunInterface(cfg)
-                    val gateway = "172.19.0.1/30" + if (cfg.ipv6) ",fdfe:dcba:9876::1/126" else ""
-                    val portal = "172.19.0.2" + if (cfg.ipv6) ",fdfe:dcba:9876::2" else ""
-                    val dns = "0.0.0.0" + if (cfg.ipv6) ",::" else ""
+                    // Always bind IPv6 portal/gateway into sing-tun so when ipv6=false
+                    // IPv6 traffic is captured into TUN and rejected by IP-CIDR6,::/0,REJECT.
+                    val gateway = "172.19.0.1/30,fdfe:dcba:9876::1/126"
+                    val portal = "172.19.0.2,fdfe:dcba:9876::2"
+                    val dns = "0.0.0.0,::"
                     CitrusEngine.startTun(
                         fd = fd,
                         stack = cfg.tunStack,
@@ -260,7 +266,7 @@ class RelayVpnService : VpnService() {
                         tunModeActive = true,
                     )
                     requestTileRefresh()
-                    appendLog("INFO", "Туннель запущен (VPN TUN / ${cfg.tunStack}): ${cfg.selectedProxyName}")
+                    appendLog("INFO", "Туннель запущен (TUN Mode / ${cfg.tunStack}): ${cfg.selectedProxyName}")
                     updateNotification(
                         title = "Подключено • ${cfg.selectedProxyName}",
                         text = "Мониторинг трафика активен",
@@ -280,7 +286,7 @@ class RelayVpnService : VpnService() {
                     throw c
                 } catch (t: Throwable) {
                     val msg = t.message ?: "Не удалось запустить ядро Citrus"
-                    appendLog("ERROR", "Ошибка запуска VPN: $msg")
+                    appendLog("ERROR", "Ошибка запуска ядра: $msg")
                     withContext(NonCancellable) {
                         teardownCoreLocked()
                     }
@@ -307,13 +313,10 @@ class RelayVpnService : VpnService() {
             .addAddress("172.19.0.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("172.19.0.2")
-
-        if (cfg.ipv6) {
-            builder
-                .addAddress("fdfe:dcba:9876::1", 126)
-                .addRoute("::", 0)
-                .addDnsServer("fdfe:dcba:9876::2")
-        }
+            // Capture IPv6 routes even when ipv6 is disabled to block dual-stack IPv6/DNS leaks.
+            .addAddress("fdfe:dcba:9876::1", 126)
+            .addRoute("::", 0)
+            .addDnsServer("fdfe:dcba:9876::2")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -331,7 +334,6 @@ class RelayVpnService : VpnService() {
         )
 
         SplitTunnelingManager.applySplitTunneling(builder, cfg.splitConfig, packageName)
-        builder.allowBypass()
 
         val pfd = builder.establish()
             ?: throw IllegalStateException("Система отклонила создание TUN-интерфейса")
@@ -421,43 +423,58 @@ class RelayVpnService : VpnService() {
         telemetryJob = serviceScope.launch {
             var tick = 0
             while (isActive && _runtimeState.value.connectionState == ConnectionState.Connected) {
+                val fg = uiForeground.get()
                 runCatching {
                     val now = CitrusEngine.queryTrafficNow()
                     val total = CitrusEngine.queryTrafficTotal()
-                    val snapshot = CitrusEngine.queryConnectionsSnapshot()
+                    val rows = if (fg) {
+                        val snapshot = CitrusEngine.queryConnectionsSnapshot()
+                        val activeCounts = HashMap<String, Int>()
+                        val liveIds = HashSet<String>(snapshot.connections.size)
+                        for (conn in snapshot.connections) {
+                            liveIds.add(conn.id)
+                            val meta = conn.metadata
+                            val rawProc = meta?.process?.takeIf { it.isNotBlank() }
+                                ?: meta?.processPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                                ?: "Фоновые службы"
+                            val pkg = if (rawProc.contains('.')) rawProc else null
+                            val display = pkg?.let { packageLabels[it] } ?: rawProc
+                            val key = rawProc
 
-                    val activeCounts = HashMap<String, Int>()
-                    for (conn in snapshot.connections) {
-                        val meta = conn.metadata
-                        val rawProc = meta?.process?.takeIf { it.isNotBlank() }
-                            ?: meta?.processPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                            ?: "Фоновые службы"
-                        val pkg = if (rawProc.contains('.')) rawProc else null
-                        val display = pkg?.let { packageLabels[it] } ?: rawProc
-                        val key = rawProc
+                            activeCounts[key] = (activeCounts[key] ?: 0) + 1
+                            val prev = seenConnTraffic[conn.id] ?: (0L to 0L)
+                            val dDown = (conn.download - prev.first).coerceAtLeast(0L)
+                            val dUp = (conn.upload - prev.second).coerceAtLeast(0L)
+                            seenConnTraffic[conn.id] = conn.download to conn.upload
 
-                        activeCounts[key] = (activeCounts[key] ?: 0) + 1
-                        val prev = seenConnTraffic[conn.id] ?: (0L to 0L)
-                        val dDown = (conn.download - prev.first).coerceAtLeast(0L)
-                        val dUp = (conn.upload - prev.second).coerceAtLeast(0L)
-                        seenConnTraffic[conn.id] = conn.download to conn.upload
+                            val acc = appTotals.getOrPut(key) { AppAccum(displayName = display) }
+                            acc.down += dDown
+                            acc.up += dUp
+                            if (acc.displayName.isBlank()) acc.displayName = display
+                        }
+                        seenConnTraffic.keys.retainAll(liveIds)
+                        if (appTotals.size > 128) {
+                            val toDrop = appTotals.entries
+                                .filter { (activeCounts[it.key] ?: 0) == 0 }
+                                .sortedBy { it.value.down + it.value.up }
+                                .take(appTotals.size - 128)
+                                .map { it.key }
+                            toDrop.forEach { appTotals.remove(it) }
+                        }
 
-                        val acc = appTotals.getOrPut(key) { AppAccum(displayName = display) }
-                        acc.down += dDown
-                        acc.up += dUp
-                        if (acc.displayName.isBlank()) acc.displayName = display
+                        appTotals.entries.map { (key, acc) ->
+                            AppTrafficRow(
+                                key = key,
+                                displayName = acc.displayName.ifBlank { key },
+                                packageName = key.takeIf { it.contains('.') },
+                                activeConnections = activeCounts[key] ?: 0,
+                                downBytes = acc.down,
+                                upBytes = acc.up,
+                            )
+                        }.sortedByDescending { it.downBytes + it.upBytes }
+                    } else {
+                        _runtimeState.value.appTrafficRows
                     }
-
-                    val rows = appTotals.entries.map { (key, acc) ->
-                        AppTrafficRow(
-                            key = key,
-                            displayName = acc.displayName.ifBlank { key },
-                            packageName = key.takeIf { it.contains('.') },
-                            activeConnections = activeCounts[key] ?: 0,
-                            downBytes = acc.down,
-                            upBytes = acc.up,
-                        )
-                    }.sortedByDescending { it.downBytes + it.upBytes }
 
                     val current = _runtimeState.value
                     val next = current.copy(
@@ -477,7 +494,7 @@ class RelayVpnService : VpnService() {
                     }
                 }
                 tick++
-                delay(1000L)
+                delay(if (fg) 1000L else 2000L)
             }
         }
     }
@@ -543,8 +560,12 @@ class RelayVpnService : VpnService() {
         logJob = serviceScope.launch {
             runCatching {
                 val ch = CitrusEngine.subscribeLogcat()
-                for (msg in ch) {
-                    appendLog(msg.level.name.uppercase(Locale.ROOT), msg.message)
+                try {
+                    for (msg in ch) {
+                        appendLog(msg.level.name.uppercase(Locale.ROOT), msg.message)
+                    }
+                } finally {
+                    ch.cancel()
                 }
             }
         }
@@ -574,7 +595,7 @@ class RelayVpnService : VpnService() {
                             tunModeActive = true,
                         )
                         requestTileRefresh()
-                        appendLog("INFO", "VPN остановлен")
+                        appendLog("INFO", "Туннель остановлен")
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
@@ -703,9 +724,16 @@ class RelayVpnService : VpnService() {
         private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
         val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
 
+        private val uiForeground = AtomicBoolean(false)
+
+        fun setUiForeground(visible: Boolean) {
+            uiForeground.set(visible)
+        }
+
         fun appendLog(level: String, message: String) {
             val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            val entry = LogEntry(stamp, level, message)
+            val clean = com.remontyash.relay.core.LogSanitizer.redact(message)
+            val entry = LogEntry(stamp, level, clean)
             _logs.value = (_logs.value + entry).takeLast(MAX_LOG_ENTRIES)
         }
 

@@ -53,6 +53,7 @@ import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.GeoDatabaseStatus
+import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.LogEntry
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.StoredRelayState
@@ -80,7 +81,8 @@ fun SettingsScreen(
     onSetBackdropPreset: (BackdropPreset) -> Unit,
     onSetBackdropIntensity: (Int) -> Unit,
     onSetBackdropAnimated: (Boolean) -> Unit,
-    onSetShowMascot: (Boolean) -> Unit,
+    onSetGraphicsQuality: (GraphicsQuality) -> Unit,
+    onSetRgbAccent: (Boolean) -> Unit,
     onSetSnowEnabled: (Boolean) -> Unit,
     onClearSnow: () -> Unit,
     onSetAutoConnect: (Boolean) -> Unit,
@@ -91,6 +93,7 @@ fun SettingsScreen(
     onSetBypassLan: (Boolean) -> Unit,
     onUpdateGeo: () -> Unit,
     onOpenSplitTunneling: () -> Unit,
+    onOpenPulse: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
@@ -169,7 +172,22 @@ fun SettingsScreen(
 
                     SettingToggleRow("Живая анимация волн фона", checked = s.backdropAnimated, onCheckedChange = onSetBackdropAnimated)
                     Spacer(Modifier.height(8.dp))
-                    SettingToggleRow("Маскот Рем на главном экране", checked = s.showMascot, onCheckedChange = onSetShowMascot)
+                    SettingToggleRow(
+                        title = "Тонкая RGB-обводка (1px)",
+                        subtitle = "Циан-фиолетовый акцент на 4 главных элементах",
+                        checked = s.rgbAccentEnabled,
+                        onCheckedChange = onSetRgbAccent,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SectionLabel("Качество графики и GPU")
+                    Spacer(Modifier.height(6.dp))
+                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        FrostedPillSwitch(
+                            options = GraphicsQuality.entries.map { it to it.label },
+                            selected = s.graphicsQuality,
+                            onSelect = onSetGraphicsQuality,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     SettingToggleRow("Зимний снегопад и сугробы", checked = s.snowEnabled, onCheckedChange = onSetSnowEnabled)
 
@@ -256,7 +274,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
 
                     FrostedNested(radius = 14.dp, contentPadding = PaddingValues(12.dp)) {
-                        InfoLine("Версия клиента", "v${BuildConfig.VERSION_NAME}")
+                        InfoLine("Версия ASTAT (${com.remontyash.relay.core.AppBrand.ELEMENT_SYMBOL})", "v${BuildConfig.VERSION_NAME}")
                         Spacer(Modifier.height(6.dp))
                         InfoLine("Сборка ядра", coreVersion.ifBlank { "Citrus" })
                         Spacer(Modifier.height(6.dp))
@@ -290,6 +308,16 @@ fun SettingsScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("Обновить Geo-базы (РФ/RU)", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
                         }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Button(
+                        onClick = onOpenPulse,
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Диагностика канала ASTAT Pulse", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
                     }
 
                     Spacer(Modifier.height(8.dp))

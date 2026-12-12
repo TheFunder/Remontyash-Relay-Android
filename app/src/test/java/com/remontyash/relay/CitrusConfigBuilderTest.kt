@@ -24,9 +24,12 @@ class CitrusConfigBuilderTest {
         assertTrue(built.yaml.contains("GEOSITE,category-ru,DIRECT"))
         assertTrue(built.yaml.contains("GEOIP,RU,DIRECT"))
         assertTrue(built.yaml.contains("MATCH,PROXY"))
+        assertTrue(built.yaml.contains("IP-CIDR6,::/0,REJECT,no-resolve"))
+        assertTrue(built.yaml.contains("respect-rules: true"))
         assertTrue(built.yaml.contains("\"obfs\":\"gecko\""))
         assertTrue(built.yaml.contains("\"obfs-password\":\"gpass\""))
         assertFalse(built.yaml.contains("\ntun:\n"))
+        assertFalse(built.yaml.contains("- 77.88.8.8"))
     }
 
     @Test

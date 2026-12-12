@@ -53,8 +53,7 @@ fun isNewerVersion(remote: String, local: String): Boolean {
  * и установка через PackageInstaller (Android требует одно системное подтверждение установки).
  */
 object AppUpdater {
-    private const val LATEST_URL =
-        "https://api.github.com/repos/TheFunder/Remontyash-Relay-Android/releases/latest"
+    private const val LATEST_URL = com.remontyash.relay.core.AppBrand.UPDATE_LATEST_URL
     const val ACTION_INSTALL_RESULT = "com.remontyash.relay.UPDATE_INSTALL_RESULT"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -130,7 +129,7 @@ object AppUpdater {
         val req = Request.Builder()
             .url(LATEST_URL)
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "RemontyashRelay-Android/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", com.remontyash.relay.core.AppBrand.userAgent(BuildConfig.VERSION_NAME))
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
@@ -160,7 +159,7 @@ object AppUpdater {
                 _state.value = UpdateState.Downloading(info.version, 0f)
                 val part = File(file.parentFile, "update.apk.part")
                 val req = Request.Builder().url(info.url)
-                    .header("User-Agent", "RemontyashRelay-Android/${BuildConfig.VERSION_NAME}")
+                    .header("User-Agent", com.remontyash.relay.core.AppBrand.userAgent(BuildConfig.VERSION_NAME))
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
@@ -198,7 +197,7 @@ object AppUpdater {
             val pm = context.packageManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pm.canRequestPackageInstalls()) {
                 _state.value = UpdateState.Failed(
-                    "Разрешите «Установку неизвестных приложений» для Remontyash Relay, затем нажмите «Повторить».",
+                    "Разрешите «Установку неизвестных приложений» для ${com.remontyash.relay.core.AppBrand.NAME}, затем нажмите «Повторить».",
                     info,
                 )
                 context.startActivity(

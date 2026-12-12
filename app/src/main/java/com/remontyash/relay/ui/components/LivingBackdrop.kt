@@ -7,18 +7,23 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.ConnectionState
+import com.remontyash.relay.data.GraphicsQuality
+import com.remontyash.relay.ui.theme.LocalGraphicsQuality
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
@@ -26,8 +31,8 @@ import kotlin.math.sin
 private data class Rgb(val r: Float, val g: Float, val b: Float)
 private typealias MeshPalette = Array<Rgb>
 
-private val DARK_BASE = Rgb(8f / 255f, 22f / 255f, 24f / 255f)
-private val LIGHT_BASE = Rgb(224f / 255f, 238f / 255f, 244f / 255f)
+private val DARK_BASE = Rgb(17f / 255f, 22f / 255f, 29f / 255f)
+private val LIGHT_BASE = Rgb(231f / 255f, 239f / 255f, 246f / 255f)
 
 private fun darkPalette(preset: BackdropPreset, conn: ConnectionState): MeshPalette = when (conn) {
     ConnectionState.Connecting, ConnectionState.Disconnecting -> arrayOf(
@@ -35,15 +40,15 @@ private fun darkPalette(preset: BackdropPreset, conn: ConnectionState): MeshPale
         Rgb(0.45f, 0.20f, 0.07f), Rgb(0.52f, 0.36f, 0.12f)
     )
     ConnectionState.Connected -> arrayOf(
-        Rgb(0.05f, 0.40f, 0.30f), Rgb(0.06f, 0.34f, 0.45f),
-        Rgb(0.12f, 0.45f, 0.25f), Rgb(0.08f, 0.48f, 0.40f)
+        Rgb(0.07f, 0.45f, 0.54f), Rgb(0.06f, 0.36f, 0.50f),
+        Rgb(0.09f, 0.50f, 0.40f), Rgb(0.12f, 0.52f, 0.56f)
     )
     is ConnectionState.Error -> arrayOf(
         Rgb(0.42f, 0.10f, 0.14f), Rgb(0.52f, 0.14f, 0.20f),
         Rgb(0.36f, 0.08f, 0.16f), Rgb(0.48f, 0.16f, 0.18f)
     )
     ConnectionState.Disconnected -> when (preset) {
-        BackdropPreset.SPOTIFY_WRAPPED -> arrayOf(Rgb(0.03f, 0.46f, 0.36f), Rgb(0.04f, 0.42f, 0.56f), Rgb(0.06f, 0.58f, 0.44f), Rgb(0.08f, 0.34f, 0.62f))
+        BackdropPreset.SPOTIFY_WRAPPED -> arrayOf(Rgb(0.06f, 0.48f, 0.58f), Rgb(0.09f, 0.34f, 0.58f), Rgb(0.06f, 0.52f, 0.44f), Rgb(0.22f, 0.24f, 0.56f))
         BackdropPreset.GRAPHITE_CORE -> arrayOf(Rgb(0.18f, 0.22f, 0.30f), Rgb(0.22f, 0.27f, 0.37f), Rgb(0.28f, 0.33f, 0.43f), Rgb(0.15f, 0.30f, 0.35f))
         BackdropPreset.KERNEL_MATRIX -> arrayOf(Rgb(0.05f, 0.33f, 0.22f), Rgb(0.06f, 0.42f, 0.30f), Rgb(0.10f, 0.37f, 0.18f), Rgb(0.05f, 0.30f, 0.38f))
         BackdropPreset.BIOS_MIDNIGHT -> arrayOf(Rgb(0.07f, 0.18f, 0.45f), Rgb(0.09f, 0.28f, 0.55f), Rgb(0.20f, 0.20f, 0.55f), Rgb(0.06f, 0.34f, 0.50f))
@@ -87,7 +92,7 @@ private fun presetFrequency(preset: BackdropPreset): Float = when (preset) {
     BackdropPreset.SILICON_FROST -> 0.94f
 }
 
-private const val FBM_AGSL_SRC = """
+private fun buildAgslShaderSrc(octaves: Int): String = """
 uniform float2 uRes;
 uniform float uTime;
 uniform float uIntensity;
@@ -116,18 +121,12 @@ float noise(float2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float2x2 rot(float a) {
-    float c = cos(a);
-    float s = sin(a);
-    return float2x2(c, -s, s, c);
-}
-
 float fbm(float2 p) {
     float v = 0.0;
-    float a = 0.52;
-    for (int i = 0; i < 4; i++) {
+    float a = 0.56;
+    for (int i = 0; i < $octaves; i++) {
         v += a * noise(p);
-        p = rot(0.62) * p * 2.03 + float2(11.7, 5.3);
+        p = float2(p.x * 1.65 - p.y * 1.18, p.x * 1.18 + p.y * 1.65) + float2(11.7, 5.3);
         a *= 0.5;
     }
     return v;
@@ -139,15 +138,10 @@ half4 main(float2 fragCoord) {
     float t = uTime * 2.15;
     float2 p = uv * (1.16 * uFreq) + float2(0.0, 0.12);
 
-    float2 q = float2(
-        fbm(p * 1.35 + float2(t * 0.065, -t * 0.038)),
-        fbm(p * 1.35 + float2(5.2, 1.3) - float2(t * 0.048, t * 0.032))
-    );
-    float2 r = float2(
-        fbm(p * 1.9 + q * 1.55 + float2(t * 0.088, t * 0.044)),
-        fbm(p * 1.8 + q * 1.35 + float2(-t * 0.062, t * 0.072))
-    );
-    float f = fbm(p * 1.08 + r * 1.28 + q * 0.25);
+    float warpX = fbm(p * 1.35 + float2(t * 0.065, -t * 0.038));
+    float warpY = fbm(p * 1.35 + float2(5.2, 1.3) - float2(t * 0.048, t * 0.032));
+    float2 q = float2(warpX, warpY);
+    float f = fbm(p * 1.12 + q * 1.25 + float2(t * 0.04, 0.0));
     float breath = 0.5 + 0.5 * sin(t * 0.22 + f * 3.2);
 
     float2 a0 = float2(-0.62 + 0.19 * sin(t * 0.08), 0.46 + 0.12 * cos(t * 0.06));
@@ -155,28 +149,23 @@ half4 main(float2 fragCoord) {
     float2 a2 = float2(-0.24 + 0.22 * sin(t * 0.04 + 3.1), -0.58 + 0.12 * cos(t * 0.052));
     float2 a3 = float2(0.48 + 0.20 * sin(t * 0.064 + 4.4), -0.36 + 0.20 * cos(t * 0.045));
 
-    float d0 = exp(-1.95 * length(uv - a0 - r * 0.24));
-    float d1 = exp(-2.30 * length(uv - a1 + q * 0.20));
-    float d2 = exp(-2.15 * length(uv - a2 - q * 0.22));
-    float d3 = exp(-2.45 * length(uv - a3 + r * 0.18));
+    float d0 = exp(-1.95 * length(uv - a0 - q * 0.22));
+    float d1 = exp(-2.30 * length(uv - a1 + q * 0.18));
+    float d2 = exp(-2.15 * length(uv - a2 - q * 0.20));
+    float d3 = exp(-2.45 * length(uv - a3 + q * 0.16));
 
     float w0 = d0 * (0.5 + 0.5 * smoothstep(0.22, 0.90, f));
-    float w1 = d1 * (0.45 + 0.55 * smoothstep(0.18, 0.85, r.x));
-    float w2 = d2 * (0.5 + 0.5 * smoothstep(0.22, 0.90, 1.0 - r.y));
-    float w3 = d3 * (0.45 + 0.55 * smoothstep(0.18, 0.90, q.x));
+    float w1 = d1 * (0.45 + 0.55 * smoothstep(0.18, 0.85, q.x));
+    float w2 = d2 * (0.5 + 0.5 * smoothstep(0.22, 0.90, 1.0 - q.y));
+    float w3 = d3 * (0.45 + 0.55 * smoothstep(0.18, 0.90, f * 0.8 + q.x * 0.2));
     float wsum = max(0.0001, w0 + w1 + w2 + w3);
 
     float3 mesh = (uPal0 * w0 + uPal1 * w1 + uPal2 * w2 + uPal3 * w3) / wsum;
     mesh = mix(mesh, (uPal0 + uPal1 + uPal2 + uPal3) * 0.25, 0.16 + 0.12 * breath);
 
-    float band = smoothstep(0.24, 0.92, fbm(p * 0.62 + q * 0.6 + float2(t * 0.02, 0.0)));
-    mesh += (uPal2 * 0.30 + uPal1 * 0.18) * band * 0.44;
     float ribbon = sin((uv.x * 2.1 + uv.y * 0.8 + f * 3.6 + t * 0.13) * 3.14159);
     ribbon = smoothstep(0.68, 1.0, ribbon) * smoothstep(0.08, 0.92, f);
     mesh += uPal3 * ribbon * 0.11;
-
-    float grain = hash(fragCoord + fract(t) * 91.7) - 0.5;
-    mesh += grain * 0.0025;
 
     float inten = mix(0.42, 1.0, clamp(uIntensity, 0.0, 1.0));
     float3 col = mix(uBase, mesh, inten);
@@ -190,6 +179,9 @@ half4 main(float2 fragCoord) {
 }
 """
 
+private val FBM_AGSL_BALANCED = buildAgslShaderSrc(2)
+private val FBM_AGSL_HIGH = buildAgslShaderSrc(3)
+
 @Composable
 fun LivingBackdrop(
     dark: Boolean,
@@ -199,6 +191,8 @@ fun LivingBackdrop(
     connection: ConnectionState,
     modifier: Modifier = Modifier,
 ) {
+    val quality = LocalGraphicsQuality.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val targetPalette = remember(dark, preset, connection) {
         if (dark) darkPalette(preset, connection) else lightPalette(preset, connection)
     }
@@ -206,36 +200,49 @@ fun LivingBackdrop(
         Array(4) { i -> floatArrayOf(targetPalette[i].r, targetPalette[i].g, targetPalette[i].b) }
     }
 
-    var simTime by remember { mutableFloatStateOf(0f) }
+    val simTimeState = remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(animated, targetPalette) {
-        var lastNs = withFrameNanos { it }
-        while (true) {
-            val frameNs = withFrameNanos { it }
-            val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            lastNs = frameNs
-            if (animated) {
-                simTime += dt
-            }
-            val blend = 1f - exp(-dt * 4.5f)
-            var settling = false
-            for (i in 0..3) {
-                val tr = targetPalette[i].r
-                val tg = targetPalette[i].g
-                val tb = targetPalette[i].b
-                val dr = tr - curPalette[i][0]
-                val dg = tg - curPalette[i][1]
-                val db = tb - curPalette[i][2]
-                if (kotlin.math.abs(dr) > 0.001f || kotlin.math.abs(dg) > 0.001f || kotlin.math.abs(db) > 0.001f) {
-                    settling = true
+    val frameStepNs = when (quality) {
+        GraphicsQuality.HIGH -> 22_000_000L // ~45 fps
+        GraphicsQuality.BALANCED -> 33_000_000L // ~30 fps for Mali GPU headroom
+        GraphicsQuality.LITE -> 66_000_000L // ~15 fps radial gradient
+    }
+
+    LaunchedEffect(lifecycleOwner, animated, targetPalette, quality) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastNs = withFrameNanos { it }
+            var accNs = 0L
+            while (true) {
+                val frameNs = withFrameNanos { it }
+                val rawDeltaNs = (frameNs - lastNs).coerceAtLeast(0L)
+                lastNs = frameNs
+                accNs += rawDeltaNs
+                if (accNs < frameStepNs) continue
+
+                val dt = (accNs / 1_000_000_000f).coerceIn(0f, 0.1f)
+                accNs = 0L
+                val blend = 1f - exp(-dt * 4.5f)
+                var settling = false
+                for (i in 0..3) {
+                    val tr = targetPalette[i].r
+                    val tg = targetPalette[i].g
+                    val tb = targetPalette[i].b
+                    val dr = tr - curPalette[i][0]
+                    val dg = tg - curPalette[i][1]
+                    val db = tb - curPalette[i][2]
+                    if (kotlin.math.abs(dr) > 0.001f || kotlin.math.abs(dg) > 0.001f || kotlin.math.abs(db) > 0.001f) {
+                        settling = true
+                    }
+                    curPalette[i][0] += dr * blend
+                    curPalette[i][1] += dg * blend
+                    curPalette[i][2] += db * blend
                 }
-                curPalette[i][0] += dr * blend
-                curPalette[i][1] += dg * blend
-                curPalette[i][2] += db * blend
-            }
-            if (!animated && !settling) {
-                // Keep low-cost wait only when palette changes or animated resumes
-                kotlinx.coroutines.awaitCancellation()
+                if (animated) {
+                    simTimeState.floatValue += dt
+                } else if (!settling) {
+                    simTimeState.floatValue += 0.0001f
+                    kotlinx.coroutines.awaitCancellation()
+                }
             }
         }
     }
@@ -243,21 +250,23 @@ fun LivingBackdrop(
     val intensityNorm = (intensity.coerceIn(0, 100) / 100f)
     val base = if (dark) DARK_BASE else LIGHT_BASE
     val freq = presetFrequency(preset)
+    val isolatedMod = modifier.fillMaxSize().graphicsLayer()
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && quality != GraphicsQuality.LITE) {
         AgslMeshBackdrop(
-            modifier = modifier.fillMaxSize(),
-            simTime = simTime,
+            modifier = isolatedMod,
+            simTimeState = simTimeState,
             intensity = intensityNorm,
             curPalette = curPalette,
             base = base,
             dark = dark,
             freq = freq,
+            quality = quality,
         )
     } else {
         FallbackMeshBackdrop(
-            modifier = modifier.fillMaxSize(),
-            simTime = simTime,
+            modifier = isolatedMod,
+            simTimeState = simTimeState,
             intensity = intensityNorm,
             curPalette = curPalette,
             base = base,
@@ -269,19 +278,21 @@ fun LivingBackdrop(
 @Composable
 private fun AgslMeshBackdrop(
     modifier: Modifier,
-    simTime: Float,
+    simTimeState: State<Float>,
     intensity: Float,
     curPalette: Array<FloatArray>,
     base: Rgb,
     dark: Boolean,
     freq: Float,
+    quality: GraphicsQuality,
 ) {
-    val shader = remember { RuntimeShader(FBM_AGSL_SRC) }
+    val shaderSrc = if (quality == GraphicsQuality.HIGH) FBM_AGSL_HIGH else FBM_AGSL_BALANCED
+    val shader = remember(shaderSrc) { RuntimeShader(shaderSrc) }
     val brush = remember(shader) { ShaderBrush(shader) }
 
     Canvas(modifier = modifier) {
         shader.setFloatUniform("uRes", size.width, size.height)
-        shader.setFloatUniform("uTime", simTime)
+        shader.setFloatUniform("uTime", simTimeState.value)
         shader.setFloatUniform("uIntensity", intensity)
         shader.setFloatUniform("uPal0", curPalette[0][0], curPalette[0][1], curPalette[0][2])
         shader.setFloatUniform("uPal1", curPalette[1][0], curPalette[1][1], curPalette[1][2])
@@ -297,14 +308,14 @@ private fun AgslMeshBackdrop(
 @Composable
 private fun FallbackMeshBackdrop(
     modifier: Modifier,
-    simTime: Float,
+    simTimeState: State<Float>,
     intensity: Float,
     curPalette: Array<FloatArray>,
     base: Rgb,
 ) {
     Canvas(modifier = modifier) {
         drawRect(color = Color(base.r, base.g, base.b, 1f))
-        val t = simTime * 2.15f
+        val t = simTimeState.value * 2.15f
         val centers = arrayOf(
             Offset(size.width * (0.20f + 0.14f * sin(t * 0.08f)), size.height * (0.18f + 0.09f * cos(t * 0.06f))),
             Offset(size.width * (0.82f + 0.12f * cos(t * 0.055f + 1.7f)), size.height * (0.30f + 0.11f * sin(t * 0.072f))),

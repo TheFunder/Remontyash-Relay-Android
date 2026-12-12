@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,24 +69,33 @@ import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.ServerNode
 import com.remontyash.relay.data.StoredRelayState
+import com.remontyash.relay.ui.components.AstatHeaderTitle
 import com.remontyash.relay.ui.components.FrostedCard
 import com.remontyash.relay.ui.components.FrostedChip
 import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedToggle
 import com.remontyash.relay.ui.components.LumenPingMeter
 import com.remontyash.relay.ui.components.SectionLabel
-import com.remontyash.relay.ui.components.ShimmeringRemTitle
 import com.remontyash.relay.ui.components.bounceClickable
+import com.remontyash.relay.ui.components.rgbAccentBorder
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
+import com.remontyash.relay.ui.theme.LocalRgbAccent
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.vpn.RelayRuntimeState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun HomeScreen(
     stored: StoredRelayState,
-    runtime: RelayRuntimeState,
+    runtimeFlow: StateFlow<RelayRuntimeState>,
     testingDelays: Boolean,
     onConnectToggle: () -> Unit,
     onRestartCore: () -> Unit,
@@ -96,28 +106,26 @@ fun HomeScreen(
     onOpenTraffic: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenMinigames: () -> Unit,
+    onOpenPulse: () -> Unit,
+    lastPulseScore: Double? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
     val settings = stored.settings
+    val headerSlice by remember(runtimeFlow) {
+        runtimeFlow.map { Triple(it.connectionState, it.activeProxyName, it.connectedSinceEpochSec) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = Triple(ConnectionState.Disconnected, "", 0L))
+
+    val connState = headerSlice.first
+    val activeProxyName = headerSlice.second
+    val connectedSinceEpochSec = headerSlice.third
+
     val activeNode: ServerNode? = stored.nodes.firstOrNull {
-        runtime.connectionState == ConnectionState.Connected && it.name == runtime.activeProxyName
+        connState == ConnectionState.Connected && it.name == activeProxyName
     } ?: stored.nodes.firstOrNull { it.id == settings.selectedServerId }
         ?: stored.nodes.firstOrNull()
 
-    var nowEpoch by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
-    LaunchedEffect(runtime.connectionState) {
-        while (runtime.connectionState == ConnectionState.Connected) {
-            nowEpoch = System.currentTimeMillis() / 1000L
-            delay(1000L)
-        }
-    }
-
-    val elapsed = if (runtime.connectionState == ConnectionState.Connected && runtime.connectedSinceEpochSec != null) {
-        (nowEpoch - runtime.connectedSinceEpochSec).coerceAtLeast(0L)
-    } else 0L
-
-    val targetDotColor = when (runtime.connectionState) {
+    val targetDotColor = when (connState) {
         ConnectionState.Connected -> colors.accentDot
         ConnectionState.Connecting, ConnectionState.Disconnecting -> colors.warn
         is ConnectionState.Error -> colors.danger
@@ -125,42 +133,17 @@ fun HomeScreen(
     }
     val dotColor by animateColorAsState(targetDotColor, tween(280), label = "dot_color")
 
-    val statusText = when (val cs = runtime.connectionState) {
+    val statusText = when (connState) {
         ConnectionState.Disconnected -> "Отключено"
         ConnectionState.Connecting -> "Подключение к узлу..."
-        ConnectionState.Connected -> "Подключено (VPN TUN)"
+        ConnectionState.Connected -> "Подключено (TUN Mode)"
         ConnectionState.Disconnecting -> "Отключение..."
-        is ConnectionState.Error -> cs.message
+        is ConnectionState.Error -> connState.message
     }
 
-    val activeDelay = runtime.activeDelayMs ?: activeNode?.delayMs
-    val smoothDown by animateFloatAsState(
-        targetValue = runtime.downloadBps.toFloat(),
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
-        label = "home_down",
-    )
-    val smoothUp by animateFloatAsState(
-        targetValue = runtime.uploadBps.toFloat(),
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
-        label = "home_up",
-    )
-
-    val isActive = runtime.connectionState == ConnectionState.Connected ||
-        runtime.connectionState == ConnectionState.Connecting
-    val isTransitioning = runtime.connectionState == ConnectionState.Connecting ||
-        runtime.connectionState == ConnectionState.Disconnecting
+    val isActive = connState == ConnectionState.Connected || connState == ConnectionState.Connecting
+    val isTransitioning = connState == ConnectionState.Connecting || connState == ConnectionState.Disconnecting
     val smartOn = settings.routingMode == RoutingMode.ALL_EXCEPT_RU
-
-    val pulseTransition = rememberInfiniteTransition(label = "conn_pulse")
-    val pulsePhase by pulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1350, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse_alpha",
-    )
 
     Column(
         modifier = modifier
@@ -172,12 +155,9 @@ fun HomeScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ShimmeringRemTitle(
-                showMascot = settings.showMascot,
-                modifier = Modifier.weight(1f),
-            )
+            AstatHeaderTitle(modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
@@ -199,39 +179,34 @@ fun HomeScreen(
         Spacer(Modifier.height(14.dp))
 
         // Main Hero Connection Card
-        FrostedCard(radius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+        FrostedCard(
+            modifier = Modifier.graphicsLayer(),
+            radius = 20.dp,
+            rgbAccent = true,
+            contentPadding = PaddingValues(18.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .graphicsLayer {
-                            if (runtime.connectionState == ConnectionState.Connected || isTransitioning) {
-                                scaleX = 0.85f + 0.28f * pulsePhase
-                                scaleY = 0.85f + 0.28f * pulsePhase
-                            }
-                        }
-                        .clip(CircleShape)
-                        .background(dotColor)
+                ConnectionStatusDot(
+                    dotColor = dotColor,
+                    pulsing = connState == ConnectionState.Connected || isTransitioning,
                 )
                 Text(
                     text = statusText,
                     fontFamily = GolosFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.5.sp,
-                    color = if (runtime.connectionState is ConnectionState.Error) colors.danger else colors.text2,
+                    color = if (connState is ConnectionState.Error) colors.danger else colors.text2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = Formatters.formatDuration(elapsed),
-                    fontFamily = MonoFamily,
-                    fontSize = 13.sp,
-                    color = colors.textMuted,
+                SessionTimerText(
+                    connected = connState == ConnectionState.Connected,
+                    connectedSinceEpochSec = connectedSinceEpochSec,
                 )
             }
 
@@ -325,23 +300,22 @@ fun HomeScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Animated Primary Connect / Disconnect Button + Restart
-            val btnBgTarget = when (runtime.connectionState) {
+            val btnBgTarget = when (connState) {
                 ConnectionState.Connected -> colors.mutedBtnBg
                 ConnectionState.Connecting -> Color(0xFF1F6E57)
                 ConnectionState.Disconnecting -> colors.control
                 else -> colors.accent
             }
-            val btnFgTarget = when (runtime.connectionState) {
+            val btnFgTarget = when (connState) {
                 ConnectionState.Connected, ConnectionState.Connecting -> colors.mutedBtnFg
                 ConnectionState.Disconnecting -> colors.text2
                 else -> colors.onAccent
             }
             val btnBg by animateColorAsState(btnBgTarget, spring(stiffness = 380f), label = "conn_bg")
             val btnFg by animateColorAsState(btnFgTarget, spring(stiffness = 380f), label = "conn_fg")
-            val glowBorderColor = when (runtime.connectionState) {
-                ConnectionState.Connected -> colors.accentDot.copy(alpha = 0.45f * pulsePhase)
-                ConnectionState.Connecting -> colors.warn.copy(alpha = 0.60f * pulsePhase)
+            val glowBorderColor = when (connState) {
+                ConnectionState.Connected -> colors.accentDot.copy(alpha = 0.42f)
+                ConnectionState.Connecting -> colors.warn.copy(alpha = 0.58f)
                 else -> colors.glassHighlight.copy(alpha = 0.55f)
             }
 
@@ -359,7 +333,7 @@ fun HomeScreen(
                         .weight(1f)
                         .height(52.dp)
                         .shadow(
-                            elevation = if (runtime.connectionState == ConnectionState.Connected) 14.dp else 10.dp,
+                            elevation = if (connState == ConnectionState.Connected) 8.dp else 4.dp,
                             shape = RoundedCornerShape(999.dp),
                             ambientColor = btnBg,
                             spotColor = btnBg,
@@ -370,9 +344,12 @@ fun HomeScreen(
                                 listOf(btnBg.copy(alpha = 0.94f), btnBg)
                             )
                         )
-                        .border(1.2.dp, glowBorderColor, RoundedCornerShape(999.dp))
+                        .then(
+                            if (LocalRgbAccent.current) Modifier.rgbAccentBorder(true, RoundedCornerShape(999.dp))
+                            else Modifier.border(1.2.dp, glowBorderColor, RoundedCornerShape(999.dp))
+                        )
                         .bounceClickable(
-                            enabled = runtime.connectionState != ConnectionState.Disconnecting,
+                            enabled = connState != ConnectionState.Disconnecting,
                             scaleTarget = 0.96f,
                             haptic = true,
                             onClick = btnAction,
@@ -380,7 +357,7 @@ fun HomeScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     AnimatedContent(
-                        targetState = Triple(runtime.connectionState, stored.nodes.isEmpty(), isActive),
+                        targetState = Triple(connState, stored.nodes.isEmpty(), isActive),
                         transitionSpec = {
                             (fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = spring(stiffness = 450f))) togetherWith
                                 fadeOut(tween(120))
@@ -459,132 +436,279 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Telemetry Cards
+        // Telemetry Cards (each isolated in its own RepaintBoundary/graphicsLayer + narrow Flow slice)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FrostedCard(
+            SpeedTelemetryCard(
+                runtimeFlow = runtimeFlow,
+                onOpenTraffic = onOpenTraffic,
                 modifier = Modifier.weight(1f),
-                radius = 20.dp,
-                contentPadding = PaddingValues(14.dp),
-            ) {
-                SectionLabel("Скорость канала")
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.ArrowDownward,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = Formatters.formatRate(smoothDown.toDouble()),
-                        fontFamily = MonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
-                        color = colors.text1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(5.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.ArrowUpward,
-                        contentDescription = null,
-                        tint = colors.text2,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = Formatters.formatRate(smoothUp.toDouble()),
-                        fontFamily = MonoFamily,
-                        fontSize = 12.5.sp,
-                        color = colors.text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.control)
-                        .border(1.dp, colors.glassBorder, RoundedCornerShape(999.dp))
-                        .bounceClickable(scaleTarget = 0.96f, onClick = onOpenTraffic)
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Трафик (${runtime.appTrafficRows.size})",
-                        fontFamily = GolosFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = colors.text1,
-                    )
-                }
-            }
+            )
+            DelayTelemetryCard(
+                runtimeFlow = runtimeFlow,
+                fallbackDelayMs = activeNode?.delayMs,
+                testingDelays = testingDelays,
+                hasNodes = stored.nodes.isNotEmpty(),
+                onTestDelays = onTestDelays,
+                modifier = Modifier.weight(1f),
+            )
+        }
 
-            FrostedCard(
-                modifier = Modifier.weight(1f),
-                radius = 20.dp,
-                contentPadding = PaddingValues(14.dp),
+        Spacer(Modifier.height(10.dp))
+
+        FrostedNested(
+            radius = 16.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+            onClick = onOpenPulse,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SectionLabel("Задержка узла")
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    val delayColor = when {
-                        activeDelay == null -> colors.text2
-                        activeDelay < 130 -> colors.accent
-                        activeDelay < 260 -> colors.warn
-                        else -> colors.danger
-                    }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = activeDelay?.toString() ?: "—",
-                        fontFamily = MonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp,
-                        color = delayColor,
-                        lineHeight = 24.sp,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "ms",
-                        fontFamily = MonoFamily,
-                        fontSize = 12.sp,
-                        color = colors.textMuted,
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                LumenPingMeter(delayMs = activeDelay)
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.control)
-                        .border(1.dp, colors.glassBorder, RoundedCornerShape(999.dp))
-                        .bounceClickable(
-                            enabled = !testingDelays && stored.nodes.isNotEmpty(),
-                            scaleTarget = 0.96f,
-                            haptic = true,
-                            onClick = onTestDelays,
-                        )
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (testingDelays) "Замер..." else "Замерить пинг",
+                        text = "ASTAT Pulse • Диагностика «До / После»",
                         fontFamily = GolosFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         color = colors.text1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Скорость, задержка, доступность сервисов РФ и Global",
+                        fontFamily = GolosFamily,
+                        fontSize = 11.sp,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
+                FrostedChip(
+                    text = lastPulseScore?.let { String.format(java.util.Locale.US, "%.1f / 10", it) } ?: "Запуск",
+                    accented = lastPulseScore != null,
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionStatusDot(dotColor: Color, pulsing: Boolean) {
+    val scale = if (pulsing) {
+        val pulseTransition = rememberInfiniteTransition(label = "conn_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.13f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1350, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pulse_scale",
+        ).value
+    } else {
+        1f
+    }
+    Box(
+        modifier = Modifier
+            .size(10.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(dotColor)
+    )
+}
+
+@Composable
+private fun SessionTimerText(connected: Boolean, connectedSinceEpochSec: Long?) {
+    val colors = LocalRelayColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var nowEpoch by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    LaunchedEffect(lifecycleOwner, connected) {
+        if (!connected) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (connected) {
+                nowEpoch = System.currentTimeMillis() / 1000L
+                delay(1000L)
+            }
+        }
+    }
+    val elapsed = if (connected && connectedSinceEpochSec != null) {
+        (nowEpoch - connectedSinceEpochSec).coerceAtLeast(0L)
+    } else 0L
+    Text(
+        text = Formatters.formatDuration(elapsed),
+        fontFamily = MonoFamily,
+        fontSize = 13.sp,
+        color = colors.textMuted,
+        style = TextStyle(fontFeatureSettings = "tnum"),
+        modifier = Modifier.graphicsLayer(),
+    )
+}
+
+@Composable
+private fun SpeedTelemetryCard(
+    runtimeFlow: StateFlow<RelayRuntimeState>,
+    onOpenTraffic: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalRelayColors.current
+    val statsSlice by remember(runtimeFlow) {
+        runtimeFlow.map { Triple(it.downloadBps, it.uploadBps, it.appTrafficRows.size) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = Triple(0L, 0L, 0))
+    val smoothDown by animateFloatAsState(
+        targetValue = statsSlice.first.toFloat(),
+        animationSpec = tween(420),
+        label = "home_down",
+    )
+    val smoothUp by animateFloatAsState(
+        targetValue = statsSlice.second.toFloat(),
+        animationSpec = tween(420),
+        label = "home_up",
+    )
+    FrostedCard(
+        modifier = modifier.graphicsLayer(),
+        radius = 20.dp,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        SectionLabel("Скорость канала")
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.ArrowDownward,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = Formatters.formatRate(smoothDown.toDouble()),
+                fontFamily = MonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp,
+                color = colors.text1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.ArrowUpward,
+                contentDescription = null,
+                tint = colors.text2,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = Formatters.formatRate(smoothUp.toDouble()),
+                fontFamily = MonoFamily,
+                fontSize = 12.5.sp,
+                color = colors.text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(999.dp))
+                .background(colors.control)
+                .border(1.dp, colors.glassBorder, RoundedCornerShape(999.dp))
+                .bounceClickable(scaleTarget = 0.96f, onClick = onOpenTraffic)
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Трафик (${statsSlice.third})",
+                fontFamily = GolosFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = colors.text1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DelayTelemetryCard(
+    runtimeFlow: StateFlow<RelayRuntimeState>,
+    fallbackDelayMs: Int?,
+    testingDelays: Boolean,
+    hasNodes: Boolean,
+    onTestDelays: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalRelayColors.current
+    val runtimeDelay by remember(runtimeFlow) {
+        runtimeFlow.map { it.activeDelayMs }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val activeDelay = runtimeDelay ?: fallbackDelayMs
+
+    FrostedCard(
+        modifier = modifier.graphicsLayer(),
+        radius = 20.dp,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        SectionLabel("Задержка узла")
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            val delayColor = when {
+                activeDelay == null -> colors.text2
+                activeDelay < 130 -> colors.accent
+                activeDelay < 260 -> colors.warn
+                else -> colors.danger
+            }
+            Text(
+                text = activeDelay?.toString() ?: "—",
+                fontFamily = MonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                color = delayColor,
+                lineHeight = 24.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "ms",
+                fontFamily = MonoFamily,
+                fontSize = 12.sp,
+                color = colors.textMuted,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        LumenPingMeter(delayMs = activeDelay)
+        Spacer(Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(999.dp))
+                .background(colors.control)
+                .border(1.dp, colors.glassBorder, RoundedCornerShape(999.dp))
+                .bounceClickable(
+                    enabled = !testingDelays && hasNodes,
+                    scaleTarget = 0.96f,
+                    haptic = true,
+                    onClick = onTestDelays,
+                )
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (testingDelays) "Замер..." else "Замерить пинг",
+                fontFamily = GolosFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = colors.text1,
+            )
         }
     }
 }

@@ -1,17 +1,11 @@
 package com.remontyash.relay.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -43,30 +36,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.remontyash.relay.R
+import com.remontyash.relay.core.AppBrand
+import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.ui.theme.GolosFamily
+import com.remontyash.relay.ui.theme.LocalGraphicsQuality
 import com.remontyash.relay.ui.theme.LocalRelayColors
+import com.remontyash.relay.ui.theme.LocalRgbAccent
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
+
+fun Modifier.rgbAccentBorder(enabled: Boolean, shape: Shape): Modifier = composed {
+    if (!enabled) return@composed this
+    val brush = remember {
+        Brush.linearGradient(
+            listOf(
+                Color(0xCC22D3EE),
+                Color(0xCCA78BFA),
+                Color(0xCC34D399),
+            )
+        )
+    }
+    this.border(width = 1.dp, brush = brush, shape = shape)
+}
 
 fun Modifier.bounceClickable(
     enabled: Boolean = true,
@@ -101,32 +105,50 @@ fun Modifier.bounceClickable(
 @Composable
 fun FrostedCard(
     modifier: Modifier = Modifier,
-    radius: Dp = 24.dp,
+    radius: Dp = 20.dp,
+    rgbAccent: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRelayColors.current
-    val shape = RoundedCornerShape(radius)
-    val borderBrush = Brush.verticalGradient(
-        colors = listOf(colors.glassHighlight, colors.glassBorder, colors.glassBorder.copy(alpha = 0.25f))
-    )
-    val frostFill = Brush.verticalGradient(
-        colors = listOf(
-            colors.card1.copy(alpha = (colors.card1.alpha + 0.08f).coerceAtMost(0.95f)),
-            colors.card1,
+    val quality = LocalGraphicsQuality.current
+    val rgbEnabled = LocalRgbAccent.current && rgbAccent
+    val shape = remember(radius) { RoundedCornerShape(radius) }
+    val borderBrush = remember(colors.glassHighlight, colors.glassBorder) {
+        Brush.verticalGradient(
+            colors = listOf(colors.glassHighlight, colors.glassBorder, colors.glassBorder.copy(alpha = 0.25f))
         )
-    )
-    Box(
-        modifier = modifier
-            .shadow(
-                elevation = if (colors.dark) 18.dp else 10.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = Color.Black.copy(alpha = 0.35f),
+    }
+    val frostFill = remember(colors.card1) {
+        Brush.verticalGradient(
+            colors = listOf(
+                colors.card1.copy(alpha = (colors.card1.alpha + 0.05f).coerceAtMost(0.95f)),
+                colors.card1,
             )
+        )
+    }
+    val elevation = when (quality) {
+        GraphicsQuality.HIGH -> if (colors.dark) 4.dp else 3.dp
+        GraphicsQuality.BALANCED, GraphicsQuality.LITE -> 0.dp
+    }
+    val cardMod = if (elevation > 0.dp) {
+        modifier.shadow(
+            elevation = elevation,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = 0.20f),
+            spotColor = Color.Black.copy(alpha = 0.20f),
+        )
+    } else {
+        modifier
+    }
+    Box(
+        modifier = cardMod
             .clip(shape)
             .background(frostFill)
-            .border(width = 1.dp, brush = borderBrush, shape = shape)
+            .then(
+                if (rgbEnabled) Modifier.rgbAccentBorder(true, shape)
+                else Modifier.border(width = 1.dp, brush = borderBrush, shape = shape)
+            )
             .padding(contentPadding),
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -143,12 +165,14 @@ fun FrostedNested(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRelayColors.current
-    val shape = RoundedCornerShape(radius)
+    val shape = remember(radius) { RoundedCornerShape(radius) }
     val bgColor = if (selected) colors.rowSelected else colors.card2
-    val borderBrush = if (selected) {
-        Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.65f), colors.accent.copy(alpha = 0.25f)))
-    } else {
-        Brush.verticalGradient(listOf(colors.glassHighlight.copy(alpha = 0.55f), colors.glassBorder.copy(alpha = 0.35f)))
+    val borderBrush = remember(selected, colors.accent, colors.glassHighlight, colors.glassBorder) {
+        if (selected) {
+            Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.65f), colors.accent.copy(alpha = 0.25f)))
+        } else {
+            Brush.verticalGradient(listOf(colors.glassHighlight.copy(alpha = 0.55f), colors.glassBorder.copy(alpha = 0.35f)))
+        }
     }
 
     val clickableMod = if (onClick != null) {
@@ -200,6 +224,7 @@ fun FrostedToggle(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val haptics = LocalHapticFeedback.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) colors.accent else colors.toggleOff,
         animationSpec = tween(180),
@@ -207,7 +232,7 @@ fun FrostedToggle(
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
         label = "toggle_thumb",
     )
 
@@ -219,7 +244,10 @@ fun FrostedToggle(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { onCheckedChange(!checked) },
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(!checked)
+                },
             )
             .padding(3.dp),
     ) {
@@ -248,69 +276,28 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ShimmeringRemTitle(
-    showMascot: Boolean,
+fun AstatHeaderTitle(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val transition = rememberInfiniteTransition(label = "rem_shimmer")
-    val shift by transition.animateFloat(
-        initialValue = -220f,
-        targetValue = 420f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "rem_shift",
-    )
-
-    val gradientColors = listOf(
-        Color(0xFF60A5FA),
-        Color(0xFF38BDF8),
-        Color(0xFF2DD4BF),
-        Color(0xFF34D399),
-        Color(0xFFA78BFA),
-        Color(0xFFFB7185),
-        Color(0xFF60A5FA),
-    )
-    val remBrush = Brush.linearGradient(
-        colors = gradientColors,
-        start = Offset(shift, 0f),
-        end = Offset(shift + 240f, 36f),
-    )
-
-    Box(
-        modifier = modifier.padding(top = if (showMascot) 54.dp else 4.dp),
-        contentAlignment = Alignment.BottomStart,
+    Row(
+        modifier = modifier.padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (showMascot) {
-            Image(
-                painter = painterResource(id = R.drawable.rem),
-                contentDescription = "Рем",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .height(68.dp)
-                    .offset(x = (-2).dp, y = (-23).dp),
-            )
-        }
-        val titleText = buildAnnotatedString {
-            withStyle(SpanStyle(brush = remBrush)) {
-                append("Rem")
-            }
-            withStyle(SpanStyle(color = colors.text1)) {
-                append("ontyash Relay")
-            }
-        }
         Text(
-            text = titleText,
-            style = TextStyle(
-                fontFamily = UnboundedFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 21.sp,
-                letterSpacing = (-0.7).sp,
-            ),
+            text = AppBrand.NAME,
+            fontFamily = UnboundedFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 22.sp,
+            letterSpacing = (-0.5).sp,
+            color = colors.text1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+        FrostedChip(
+            text = AppBrand.ELEMENT_SYMBOL,
+            modifier = Modifier.rgbAccentBorder(LocalRgbAccent.current, CircleShape),
         )
     }
 }
@@ -340,7 +327,7 @@ fun LumenPingMeter(
     }
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().graphicsLayer(),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -390,16 +377,22 @@ fun FrostedBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val shape = RoundedCornerShape(26.dp)
-    val borderBrush = Brush.verticalGradient(
-        colors = listOf(colors.glassHighlight, colors.glassBorder)
-    )
-    Row(
-        modifier = modifier
+    val quality = LocalGraphicsQuality.current
+    val shape = remember { RoundedCornerShape(26.dp) }
+    val borderBrush = remember(colors.glassHighlight, colors.glassBorder) {
+        Brush.verticalGradient(colors = listOf(colors.glassHighlight, colors.glassBorder))
+    }
+    val barMod = if (quality != GraphicsQuality.LITE) {
+        modifier
             .fillMaxWidth()
-            .shadow(20.dp, shape, ambientColor = Color.Black.copy(alpha = 0.35f))
+            .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.30f))
+    } else {
+        modifier.fillMaxWidth()
+    }
+    Row(
+        modifier = barMod
             .clip(shape)
-            .background(colors.modal.copy(alpha = if (colors.dark) 0.82f else 0.88f))
+            .background(colors.modal.copy(alpha = if (colors.dark) 0.84f else 0.90f))
             .border(BorderStroke(1.dp, borderBrush), shape)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -408,15 +401,16 @@ fun FrostedBottomBar(
         items.forEach { item ->
             val selected = item.id == selectedId
             val tileShape = RoundedCornerShape(18.dp)
+            val rgbEnabled = LocalRgbAccent.current
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(tileShape)
                     .then(
                         if (selected) {
-                            Modifier.background(
-                                Brush.linearGradient(listOf(colors.accentDot, colors.accent))
-                            )
+                            Modifier
+                                .background(Brush.linearGradient(listOf(colors.accentDot, colors.accent)))
+                                .rgbAccentBorder(rgbEnabled, tileShape)
                         } else {
                             Modifier
                         }

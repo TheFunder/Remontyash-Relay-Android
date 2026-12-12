@@ -56,13 +56,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.RoutingMode
+import com.remontyash.relay.vpn.RelayVpnService
 import com.remontyash.relay.ui.components.FrostedBottomBar
 import com.remontyash.relay.ui.components.LivingBackdrop
 import com.remontyash.relay.ui.components.MinigameTab
 import com.remontyash.relay.ui.components.MinigamesModal
 import com.remontyash.relay.ui.components.NavBarItem
+import com.remontyash.relay.ui.components.OnboardingModal
+import com.remontyash.relay.ui.components.PulseDiagnosticModal
 import com.remontyash.relay.ui.components.SnowOverlay
+import com.remontyash.relay.ui.components.WhatsNewModal
+import com.remontyash.relay.ui.components.isVersionBefore300
 import com.remontyash.relay.ui.screens.HomeScreen
 import com.remontyash.relay.ui.screens.ServersScreen
 import com.remontyash.relay.ui.screens.SettingsScreen
@@ -85,17 +92,18 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            val stored by viewModel.storedState.collectAsState()
-            val runtime by viewModel.runtimeState.collectAsState()
-            val updatingSubs by viewModel.updatingSubs.collectAsState()
-            val testingDelays by viewModel.testingDelays.collectAsState()
-            val updatingGeo by viewModel.updatingGeo.collectAsState()
-            val geoStatus by viewModel.geoStatus.collectAsState()
-            val installedApps by viewModel.installedApps.collectAsState()
-            val bannerMessage by viewModel.bannerMessage.collectAsState()
-            val snowResetToken by viewModel.snowResetToken.collectAsState()
-            val pendingVpnPerm by viewModel.pendingVpnPermission.collectAsState()
-            val logs by viewModel.logs.collectAsState()
+            val stored by viewModel.storedState.collectAsStateWithLifecycle()
+            val rootConnection by viewModel.connectionState.collectAsStateWithLifecycle()
+            val updatingSubs by viewModel.updatingSubs.collectAsStateWithLifecycle()
+            val testingDelays by viewModel.testingDelays.collectAsStateWithLifecycle()
+            val updatingGeo by viewModel.updatingGeo.collectAsStateWithLifecycle()
+            val geoStatus by viewModel.geoStatus.collectAsStateWithLifecycle()
+            val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
+            val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
+            val snowResetToken by viewModel.snowResetToken.collectAsStateWithLifecycle()
+            val pendingVpnPerm by viewModel.pendingVpnPermission.collectAsStateWithLifecycle()
+            val logs by viewModel.logs.collectAsStateWithLifecycle()
+            val pulseState by viewModel.pulseState.collectAsStateWithLifecycle()
 
             val vpnPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult()
@@ -134,10 +142,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            RemontyashTheme(darkTheme = stored.settings.darkMode) {
+            RemontyashTheme(
+                darkTheme = stored.settings.darkMode,
+                graphicsQuality = stored.settings.graphicsQuality,
+                rgbAccentEnabled = stored.settings.rgbAccentEnabled,
+            ) {
                 var currentTab by rememberSaveable { mutableStateOf("home") }
                 var trafficInitialSubTab by remember { mutableIntStateOf(0) }
                 var showMinigames by remember { mutableStateOf(false) }
+                var showPulse by remember { mutableStateOf(false) }
+                var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
+                var whatsNewDismissed by rememberSaveable { mutableStateOf(false) }
 
                 val navItems = remember {
                     listOf(
@@ -155,7 +170,7 @@ class MainActivity : ComponentActivity() {
                         preset = stored.settings.backdropPreset,
                         intensity = stored.settings.backdropIntensity,
                         animated = stored.settings.backdropAnimated,
-                        connection = runtime.connectionState,
+                        connection = rootConnection,
                     )
                     SnowOverlay(
                         enabled = stored.settings.snowEnabled,
@@ -190,7 +205,7 @@ class MainActivity : ComponentActivity() {
                         when (activeTab) {
                             "home" -> HomeScreen(
                                 stored = stored,
-                                runtime = runtime,
+                                runtimeFlow = viewModel.runtimeState,
                                 testingDelays = testingDelays,
                                 onConnectToggle = { viewModel.connectOrDisconnect() },
                                 onRestartCore = { viewModel.restartConnection() },
@@ -206,10 +221,12 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenSettings = { currentTab = "settings" },
                                 onOpenMinigames = { showMinigames = true },
+                                onOpenPulse = { showPulse = true },
+                                lastPulseScore = pulseState.verdict?.score,
                             )
                             "servers" -> ServersScreen(
                                 stored = stored,
-                                runtime = runtime,
+                                runtimeFlow = viewModel.runtimeState,
                                 updatingSubs = updatingSubs,
                                 testingDelays = testingDelays,
                                 onSelectServer = { viewModel.selectServer(it) },
@@ -224,7 +241,7 @@ class MainActivity : ComponentActivity() {
                             )
                             "traffic" -> TrafficScreen(
                                 stored = stored,
-                                runtime = runtime,
+                                runtimeFlow = viewModel.runtimeState,
                                 installedApps = installedApps,
                                 initialSubTab = trafficInitialSubTab,
                                 onSetSplitMode = { viewModel.setSplitTunnelMode(it) },
@@ -240,7 +257,8 @@ class MainActivity : ComponentActivity() {
                                 onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
                                 onSetBackdropIntensity = { viewModel.setBackdropIntensity(it) },
                                 onSetBackdropAnimated = { viewModel.setBackdropAnimated(it) },
-                                onSetShowMascot = { viewModel.setShowMascot(it) },
+                                onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
+                                onSetRgbAccent = { viewModel.setRgbAccentEnabled(it) },
                                 onSetSnowEnabled = { viewModel.setSnowEnabled(it) },
                                 onClearSnow = { viewModel.clearSnowDrifts() },
                                 onSetAutoConnect = { viewModel.setAutoConnect(it) },
@@ -254,6 +272,7 @@ class MainActivity : ComponentActivity() {
                                     trafficInitialSubTab = 1
                                     currentTab = "traffic"
                                 },
+                                onOpenPulse = { showPulse = true },
                             )
                         }
                     }
@@ -294,6 +313,58 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val showOnboarding = stored.settings.lastSeenVersion == null && !onboardingDismissed
+                val showWhatsNew = !showOnboarding &&
+                    isVersionBefore300(stored.settings.lastSeenVersion) &&
+                    !whatsNewDismissed
+
+                if (showOnboarding) {
+                    OnboardingModal(
+                        settings = stored.settings,
+                        onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
+                        onSetRgbAccent = { viewModel.setRgbAccentEnabled(it) },
+                        onImportUriOrSub = { viewModel.importTextOrUrl(it) },
+                        onFinish = {
+                            onboardingDismissed = true
+                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                        },
+                        onLaunchPulse = {
+                            onboardingDismissed = true
+                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                            showPulse = true
+                            viewModel.runPulseFull(true)
+                        },
+                    )
+                } else if (showWhatsNew) {
+                    WhatsNewModal(
+                        onClose = {
+                            whatsNewDismissed = true
+                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                        },
+                        onLaunchPulse = {
+                            whatsNewDismissed = true
+                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                            showPulse = true
+                        },
+                    )
+                }
+
+                if (showPulse) {
+                    PulseDiagnosticModal(
+                        pulse = pulseState,
+                        isConnected = rootConnection == com.remontyash.relay.data.ConnectionState.Connected,
+                        routingMode = stored.settings.routingMode,
+                        onRunFull = { force -> viewModel.runPulseFull(force) },
+                        onRunBaseline = { viewModel.runPulseBaseline(true) },
+                        onRunActive = { viewModel.runPulseActive() },
+                        onCancel = { viewModel.cancelPulse() },
+                        onReset = { viewModel.resetPulse() },
+                        onSwitchNode = { currentTab = "servers" },
+                        onEnableSmartRu = { viewModel.setRoutingMode(RoutingMode.ALL_EXCEPT_RU) },
+                        onDismiss = { showPulse = false },
+                    )
+                }
+
                 val updateState by AppUpdater.state.collectAsState()
                 UpdateDialog(updateState)
             }
@@ -302,7 +373,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        RelayVpnService.setUiForeground(true)
         AppUpdater.checkOnLaunch(applicationContext)
+    }
+
+    override fun onStop() {
+        RelayVpnService.setUiForeground(false)
+        super.onStop()
     }
 }
 

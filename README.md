@@ -1,73 +1,70 @@
-# Remontyash Relay для Android (v2.1.0)
+# ASTAT `3.0.0` для Android • Element 85 `[At]`
 
-![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-10B981?style=flat-square&logo=android&logoColor=white)
-![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
-![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-120%20Hz-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
-![Core](https://img.shields.io/badge/Ядро-Citrus%20%2F%20Mihomo-06B6D4?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-34D399?style=flat-square)
+<p align="center">
+  <strong>Сатинированный Frosted Glass Relay-клиент для Android на ядре Citrus и Jetpack Compose (120 Гц)</strong>
+</p>
 
-**Remontyash Relay** — мобильный VPN-клиент для Android в едином стиле с десктопной версией [Remontyash Relay](https://github.com/TheFunder/Remontyash-Relay), построенный на нативном сетевом ядре **Citrus (Mihomo + sing-tun)** и интерфейсе **Jetpack Compose + AGSL**.
+<p align="center">
+  <img src="https://img.shields.io/badge/Version-3.0.0-22D3EE?style=flat-square" alt="Version 3.0.0" />
+  <img src="https://img.shields.io/badge/Element-85%20At-A78BFA?style=flat-square" alt="85 At" />
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-34D399?style=flat-square" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Kotlin%20%2B%20Compose-AGSL%2060%2B%20FPS-7F52FF?style=flat-square" alt="Kotlin Jetpack Compose" />
+  <img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License" />
+</p>
 
 ---
 
-## Возможности
+**ASTAT (`85 At`) для Android** — мобильный клиент в едином сатинированном стиле с [десктопной версией ASTAT](https://github.com/TheFunder/Remontyash-Relay), построенный на нативном ядре **Citrus (`citrus-core` JNI + `sing-tun`)** и аппаратном интерфейсе **Jetpack Compose + AGSL**.
 
-- **Нативное ядро Citrus / Mihomo через Android `VpnService` (TUN):**
-  - Поддержка **VLESS (REALITY / XHTTP / Vision / gRPC / WS)**, **Hysteria 2 (включая `obfs=gecko`)**, **Trojan**, **Shadowsocks**, **TUIC**, **WireGuard**, **AnyTLS**, **SOCKS5** и **HTTP**.
-  - Режим **«Умный обход (Без РФ)»** на базе `GeoIP.dat` и `GeoSite.dat` ([runetfreedom](https://github.com/runetfreedom/russia-v2ray-rules-dat)) с прямым маршрутом для российских доменов и IP.
-  - Выбор стека TUN (`gVisor` / `System`), асинхронный старт без блокирующих проверок, безопасная остановка туннеля и автоматический failover по таймауту задержки.
-- **Плитка быстрых настроек (Quick Settings):**
-  - Монохромный значок для системной шторки Android / ColorOS.
-  - Мгновенный запуск и остановка VPN прямо из шторки без открытия окна приложения (UI открывается только при отсутствии системного разрешения `VpnService` или серверов).
-- **Универсальный парсер подписок:**
-  - Поддержка **Mikan**, **Marzban**, **Remnawave**, **3x-ui**, **Sing-Box JSON**, **Clash YAML**, **Base64** и raw URI, фильтрация, поиск, теги протоколов и массовый автопинг.
-- **Автообновление:** при каждом запуске приложение проверяет последний GitHub Release, само скачивает APK внутри приложения и устанавливает его через системный установщик (нужно одно подтверждение Android и разрешение на установку из этого источника).
-- **Трафик и Split-Tunneling:**
-  - Мониторинг активных соединений и суммарного трафика, гибкое разделение туннелирования по установленным приложениям Android (Whitelist / Blacklist).
-- **Фирменный дизайн (120 Гц):**
-  - Изумрудно-бирюзовый процедурный AGSL fBm mesh-фон (GPU `RuntimeShader`), физический снегопад с накоплением сугробов, карточки **Frosted Glass**, пружинная физика переходов и интерактивный сегментированный пинг-индикатор.
-  - Встроенная кнопка `✦` с мини-играми (**Блок Бласт** с Drag & Drop, превью линий, частицами и комбо-эффектами; **Змейка**) и калькулятором.
+> [!IMPORTANT]
+> Релиз `3.0.0` сохраняет `applicationId = "com.remontyash.relay"` и формат локального хранилища, поэтому ставится поверх предыдущих версий без удаления ключей, подписок и правил Split-Tunneling.
+
+---
+
+## Возможности v3.0.0
+
+### Frosted Glass 3.0 и производительность ARM Mali / Dimensity 7050
+- **Эстетика ColorOS 17:** матовый графит `#11161D`, плоские карточки из сатинированного стекла (`20.dp`), циановый акцент `#22D3EE`, табличные цифры (`tnum`) и лёгкий хаптик на переключателях.
+- **Фокусный `1px` RGB-акцент:** отключаемая градиентная обводка только для 4 ключевых точек (главная карточка коннекта, кнопка действия, бейдж `85 At` и активная вкладка навигации).
+- **Оптимизация рендеринга:** сохранены изоляция слоёв (`Modifier.graphicsLayer()`), узкие `StateFlow`-селекторы с `collectAsStateWithLifecycle()`, 2-октавный AGSL-шейдер (режимы `Высокое` / `Баланс` / `Лёгкий`), асинхронная загрузка иконок APK через `LruCache` и пауза фоновых циклов при уходе из `STARTED`.
+
+### ASTAT Pulse — диагностика канала «До / После»
+- Автоматически измеряет прямой канал устройства (провайдер/страна, Download/Upload Mbps, пинг, джиттер, потери пакетов и доступность `Госуслуги`, `Сбербанк`, `Яндекс`, `YouTube`, `Discord`, `GitHub`, `Telegram DC`) и сравнивает с активным маршрутом `TUN Mode`.
+- Выдаёт оценку от `0.0` до `10.0`, находит разблокированные сервисы и генерирует обезличенный текстовый отчёт (`LogSanitizer`) для копирования в один тап.
+
+### Onboarding & What's New
+- При чистой установке — 3-шаговый стеклянный мастер с выбором качества графики, вставкой подписки/ключа из буфера обмена и запуском **ASTAT Pulse**.
+- При обновлении с версий `< 3.0.0` — компактное окно **«Что нового в ASTAT 3.0»**.
+
+### Ядро Citrus, Split-Tunneling и Безопасность
+- **Протоколы:** `VLESS` (`REALITY`, `XHTTP`, `Vision`, `gRPC`, `WS`), `Hysteria 2` (`obfs=gecko`, `salamander`), `Trojan`, `Shadowsocks`, `TUIC`, `WireGuard`, `AnyTLS`, `SOCKS5`, `HTTP`.
+- **Защита от утечек:** принудительный захват IPv6 в TUN без `allowBypass()`, DoH DNS без plaintext-утечек, `android:allowBackup="false"`, автоисключение самого пакета из TUN-петли и редактирование секретов в логах.
+- **Плитка быстрых настроек (QS Tile):** мгновенный запуск и остановка туннеля из системной шторки Android.
+- **Автообновление:** встроенный проверяльщик GitHub Releases со скачиванием APK и установкой через `PackageInstaller`.
 
 ---
 
 ## Установка
 
-1. Скачайте готовый подписанный APK [`RemontyashRelay-Android.apk`](https://github.com/TheFunder/Remontyash-Relay-Android/releases/latest) со страницы [Releases](https://github.com/TheFunder/Remontyash-Relay-Android/releases).
-2. Разрешите установку из неизвестных источников и установите приложение.
-3. Добавьте подписку или URI-ссылку на сервер на вкладке **Серверы** и нажмите кнопку подключения (либо используйте плитку **Remontyash Relay** в шторке быстрых настроек).
-
----
-
-## Замена маскота
-
-Изображение статичного маскота **Рем** хранится в ресурсе `app/src/main/res/drawable/rem.png` — замените этот файл на собственный PNG с альфа-каналом и пересоберите приложение.
+1. Скачайте APK со страницы [Releases](https://github.com/TheFunder/Remontyash-Relay-Android/releases).
+2. Установите поверх существующей версии ASTAT / Remontyash Relay (все данные и ключи сохранятся).
 
 ---
 
 ## Сборка из исходников
 
-Бинарные библиотеки ядра (`libclash.so`, `libbridge.so`) и базы геолокации (`GeoIP.dat`, `GeoSite.dat`) не хранятся в git-репозитории из-за размера (> 50 МБ) и загружаются перед сборкой отдельным скриптом.
-
-### Требования
-
-- **JDK 17**
-- **Android SDK** (`compileSdk 35`, `minSdk 26`, `targetSdk 34`)
-- Поддерживаемые ABI: `arm64-v8a`, `armeabi-v7a`, `x86_64`
-
-### Шаги сборки (Windows / PowerShell)
+Требования: **JDK 17**, **Android SDK** (`compileSdk 35`, `minSdk 26`, `targetSdk 34`).
 
 ```powershell
 # 1. Загрузить нативные библиотеки ядра Citrus и базы GeoIP/GeoSite
 powershell -ExecutionPolicy Bypass -File .\scripts\fetch-assets.ps1
 
-# 2. Запустить unit-тесты
-.\gradlew.bat testDebugUnitTest
+# 2. Юнит-тесты, Android Lint и сборка Debug APK
+.\gradlew.bat testDebugUnitTest lintDebug assembleDebug --no-daemon
 
-# 3. Собрать релизный APK (подпись задаётся через keystore.properties при наличии)
-.\gradlew.bat assembleRelease
+# 3. Релизный APK (подпись из keystore.properties при наличии)
+.\gradlew.bat assembleRelease --no-daemon
 ```
-
-Собранный APK появится в `app\build\outputs\apk\release\`.
 
 ---
 

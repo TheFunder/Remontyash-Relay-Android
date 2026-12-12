@@ -10,11 +10,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.kr328.clash.core.CitrusEngine
 import com.remontyash.relay.core.CitrusConfigBuilder
+import com.remontyash.relay.core.PulseEngine
+import com.remontyash.relay.core.PulseStage
+import com.remontyash.relay.core.PulseState
 import com.remontyash.relay.core.SubscriptionParser
 import com.remontyash.relay.data.AppSettings
 import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.GeoDatabaseStatus
+import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.InstalledAppInfo
 import com.remontyash.relay.data.MinigameRecords
 import com.remontyash.relay.data.RoutingMode
@@ -33,12 +37,19 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = RelayRepository(application)
@@ -47,6 +58,10 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     val storedState: StateFlow<StoredRelayState> = _storedState.asStateFlow()
 
     val runtimeState: StateFlow<RelayRuntimeState> = RelayVpnService.runtimeState
+    val connectionState: StateFlow<ConnectionState> = RelayVpnService.runtimeState
+        .map { it.connectionState }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, RelayVpnService.runtimeState.value.connectionState)
     val logs = RelayVpnService.logs
 
     private val _updatingSubs = MutableStateFlow(false)
@@ -73,7 +88,13 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingVpnPermission = MutableStateFlow<Intent?>(null)
     val pendingVpnPermission: StateFlow<Intent?> = _pendingVpnPermission.asStateFlow()
 
+    private val _pulseState = MutableStateFlow(PulseState())
+    val pulseState: StateFlow<PulseState> = _pulseState.asStateFlow()
+
     private var pingJob: Job? = null
+    private var subsJob: Job? = null
+    private var geoJob: Job? = null
+    private var pulseJob: Job? = null
 
     val coreVersion: String by lazy { CitrusEngine.coreVersion() }
 
@@ -120,9 +141,11 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun updateState(transform: (StoredRelayState) -> StoredRelayState) {
-        val next = transform(_storedState.value)
-        _storedState.value = next
-        repo.saveState(next)
+        var latest: StoredRelayState? = null
+        _storedState.update { cur ->
+            transform(cur).also { latest = it }
+        }
+        latest?.let { repo.saveState(it) }
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -133,6 +156,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun setBackdropPreset(preset: BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
     fun setBackdropIntensity(intensity: Int) = updateSettings { it.copy(backdropIntensity = intensity.coerceIn(0, 100)) }
     fun setBackdropAnimated(animated: Boolean) = updateSettings { it.copy(backdropAnimated = animated) }
+    fun setGraphicsQuality(quality: GraphicsQuality) = updateSettings { it.copy(graphicsQuality = quality) }
+    fun setRgbAccentEnabled(enabled: Boolean) = updateSettings { it.copy(rgbAccentEnabled = enabled) }
+    fun markVersionSeen(version: String) = updateSettings { it.copy(lastSeenVersion = version) }
     fun setShowMascot(show: Boolean) = updateSettings { it.copy(showMascot = show) }
     fun setSnowEnabled(enabled: Boolean) = updateSettings { it.copy(snowEnabled = enabled) }
     fun setAutoConnect(enabled: Boolean) = updateSettings { it.copy(autoConnectOnLaunch = enabled) }
@@ -227,7 +253,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSubscription(subId: String) {
         val sub = _storedState.value.subscriptions.firstOrNull { it.id == subId } ?: return
-        viewModelScope.launch {
+        subsJob?.cancel()
+        subsJob = viewModelScope.launch {
             _updatingSubs.value = true
             val result = withContext(Dispatchers.IO) {
                 SubscriptionParser.fetchSubscription(sub.url, sub.name)
@@ -276,7 +303,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAllSubscriptions() {
         val subs = _storedState.value.subscriptions
         if (subs.isEmpty()) return
-        viewModelScope.launch {
+        subsJob?.cancel()
+        subsJob = viewModelScope.launch {
             _updatingSubs.value = true
             for (sub in subs) {
                 val res = withContext(Dispatchers.IO) {
@@ -409,20 +437,21 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 _testingDelays.value = false
+                repo.saveState(_storedState.value)
             }
         }
     }
 
     private fun updateNodeDelay(nodeId: String, delayMs: Int?) {
-        val st = _storedState.value
-        val updated = st.nodes.map { if (it.id == nodeId) it.copy(delayMs = delayMs) else it }
-        val next = st.copy(nodes = updated)
-        _storedState.value = next
-        repo.saveState(next)
+        _storedState.update { st ->
+            val updated = st.nodes.map { if (it.id == nodeId) it.copy(delayMs = delayMs) else it }
+            st.copy(nodes = updated)
+        }
     }
 
     fun updateGeoDatabases() {
-        viewModelScope.launch {
+        geoJob?.cancel()
+        geoJob = viewModelScope.launch {
             _updatingGeo.value = true
             val res = withContext(Dispatchers.IO) {
                 GeoDatabaseManager.downloadLatestGeoDatabases(getApplication())
@@ -472,7 +501,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         if (granted) {
             connectSelected()
         } else {
-            _bannerMessage.value = "Разрешение на создание VPN не предоставлено"
+            _bannerMessage.value = "Разрешение на запуск туннеля не предоставлено"
         }
     }
 
@@ -500,6 +529,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 routing = st.settings.routingMode,
                 ipv6 = st.settings.ipv6Enabled,
                 bypassLan = st.settings.bypassLan,
+                debugLogging = com.remontyash.relay.BuildConfig.DEBUG,
             )
             val profileDir = repo.writeActiveProfileConfig(built.yaml, built.selectedProxyName)
             val intent = RelayVpnService.buildStartIntent(
@@ -521,5 +551,264 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private fun isTunnelActive(): Boolean {
         val cs = runtimeState.value.connectionState
         return cs == ConnectionState.Connected || cs == ConnectionState.Connecting
+    }
+
+    fun cancelPulse() {
+        pulseJob?.cancel()
+        pulseJob = null
+        _pulseState.update { it.copy(stage = PulseStage.IDLE, progressPct = 0, currentStep = "", errorMessage = null) }
+    }
+
+    fun resetPulse() {
+        pulseJob?.cancel()
+        pulseJob = null
+        _pulseState.value = PulseState()
+    }
+
+    fun runPulseBaseline(forceRefresh: Boolean = true) {
+        pulseJob?.cancel()
+        pulseJob = viewModelScope.launch {
+            val existing = _pulseState.value.baseline
+            val now = System.currentTimeMillis() / 1000L
+            if (!forceRefresh && existing != null && (now - existing.timestampEpoch) < 1800L) {
+                _pulseState.update {
+                    it.copy(
+                        stage = PulseStage.COMPLETED,
+                        progressPct = 100,
+                        currentStep = "Использован свежий эталонный замер (< 30 мин)",
+                        errorMessage = null,
+                    )
+                }
+                return@launch
+            }
+
+            val wasConnected = isTunnelActive()
+            if (wasConnected) {
+                disconnect()
+                withTimeoutOrNull(6000L) {
+                    runtimeState.first { it.connectionState == ConnectionState.Disconnected }
+                }
+            }
+
+            _pulseState.update {
+                it.copy(
+                    stage = PulseStage.RUNNING_BASELINE,
+                    progressPct = 8,
+                    currentStep = "Эталонный замер прямого канала...",
+                    errorMessage = null,
+                )
+            }
+            val res = runCatching {
+                PulseEngine.runSample("Прямой канал", isBaseline = true) { pct, step ->
+                    _pulseState.update { it.copy(progressPct = pct, currentStep = step) }
+                }
+            }
+            res.onSuccess { sample ->
+                _pulseState.update { cur ->
+                    val updatedVerdict = cur.active?.let { act ->
+                        PulseEngine.computeVerdict(sample, act, _storedState.value.settings.routingMode)
+                    }
+                    cur.copy(
+                        baseline = sample,
+                        verdict = updatedVerdict,
+                        stage = PulseStage.COMPLETED,
+                        progressPct = 100,
+                        currentStep = "Эталонный профиль обновлён",
+                    )
+                }
+                if (wasConnected) connectSelected()
+            }.onFailure { err ->
+                _pulseState.update {
+                    it.copy(
+                        stage = PulseStage.ERROR,
+                        progressPct = 0,
+                        errorMessage = err.message ?: "Ошибка замера эталона",
+                    )
+                }
+                if (wasConnected) connectSelected()
+            }
+        }
+    }
+
+    fun runPulseActive() {
+        if (runtimeState.value.connectionState != ConnectionState.Connected) {
+            _pulseState.update {
+                it.copy(
+                    stage = PulseStage.ERROR,
+                    progressPct = 0,
+                    errorMessage = "Подключите узел для замера активного маршрута",
+                )
+            }
+            return
+        }
+        pulseJob?.cancel()
+        pulseJob = viewModelScope.launch {
+            val nodeLabel = runtimeState.value.activeProxyName.ifBlank { "Relay" }
+            val modeLabel = "TUN Mode ($nodeLabel)"
+            _pulseState.update {
+                it.copy(
+                    stage = PulseStage.RUNNING_ACTIVE,
+                    progressPct = 55,
+                    currentStep = "Замер через $modeLabel...",
+                    errorMessage = null,
+                )
+            }
+            val res = runCatching {
+                PulseEngine.runSample(modeLabel, isBaseline = false) { pct, step ->
+                    _pulseState.update { it.copy(progressPct = 50 + pct / 2, currentStep = step) }
+                }
+            }
+            res.onSuccess { sample ->
+                _pulseState.update { cur ->
+                    val verdict = PulseEngine.computeVerdict(
+                        cur.baseline,
+                        sample,
+                        _storedState.value.settings.routingMode,
+                    )
+                    cur.copy(
+                        active = sample,
+                        verdict = verdict,
+                        stage = PulseStage.COMPLETED,
+                        progressPct = 100,
+                        currentStep = "Диагностика завершена",
+                    )
+                }
+            }.onFailure { err ->
+                _pulseState.update {
+                    it.copy(
+                        stage = PulseStage.ERROR,
+                        progressPct = 0,
+                        errorMessage = err.message ?: "Ошибка замера через туннель",
+                    )
+                }
+            }
+        }
+    }
+
+    fun runPulseFull(forceRefresh: Boolean = false) {
+        pulseJob?.cancel()
+        pulseJob = viewModelScope.launch {
+            val now = System.currentTimeMillis() / 1000L
+            val cachedBase = _pulseState.value.baseline?.takeIf { !forceRefresh && (now - it.timestampEpoch) < 1800L }
+            val baselineSample = if (cachedBase != null) {
+                cachedBase
+            } else {
+                val wasConnected = isTunnelActive()
+                if (wasConnected) {
+                    disconnect()
+                    withTimeoutOrNull(6000L) {
+                        runtimeState.first { it.connectionState == ConnectionState.Disconnected }
+                    }
+                }
+                _pulseState.update {
+                    it.copy(
+                        stage = PulseStage.RUNNING_BASELINE,
+                        progressPct = 8,
+                        currentStep = "Шаг 1/2: замер прямого канала...",
+                        errorMessage = null,
+                    )
+                }
+                val baseRes = runCatching {
+                    PulseEngine.runSample("Прямой канал", isBaseline = true) { pct, step ->
+                        _pulseState.update { it.copy(progressPct = pct / 2, currentStep = step) }
+                    }
+                }.getOrElse { err ->
+                    _pulseState.update {
+                        it.copy(
+                            stage = PulseStage.ERROR,
+                            progressPct = 0,
+                            errorMessage = err.message ?: "Ошибка замера эталона",
+                        )
+                    }
+                    if (wasConnected) connectSelected()
+                    return@launch
+                }
+                _pulseState.update { it.copy(baseline = baseRes) }
+
+                if (wasConnected) {
+                    _pulseState.update {
+                        it.copy(
+                            stage = PulseStage.SWITCHING_TO_ACTIVE,
+                            progressPct = 50,
+                            currentStep = "Восстановление туннеля для шага 2...",
+                        )
+                    }
+                    connectSelected()
+                    val reconnected = withTimeoutOrNull(10_000L) {
+                        runtimeState.first { it.connectionState == ConnectionState.Connected }
+                    } != null
+                    if (!reconnected) {
+                        _pulseState.update {
+                            it.copy(
+                                stage = PulseStage.ERROR,
+                                progressPct = 0,
+                                errorMessage = "Не удалось восстановить туннель для контрольного замера",
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                baseRes
+            }
+
+            if (runtimeState.value.connectionState != ConnectionState.Connected) {
+                val verdict = PulseEngine.computeVerdict(
+                    baselineSample,
+                    baselineSample,
+                    _storedState.value.settings.routingMode,
+                )
+                _pulseState.update {
+                    it.copy(
+                        baseline = baselineSample,
+                        active = baselineSample,
+                        verdict = verdict,
+                        stage = PulseStage.COMPLETED,
+                        progressPct = 100,
+                        currentStep = "Эталон измерен (подключите узел для сравнения «До / После»)",
+                    )
+                }
+                return@launch
+            }
+
+            val nodeLabel = runtimeState.value.activeProxyName.ifBlank { "Relay" }
+            val modeLabel = "TUN Mode ($nodeLabel)"
+            _pulseState.update {
+                it.copy(
+                    stage = PulseStage.RUNNING_ACTIVE,
+                    progressPct = 55,
+                    currentStep = "Шаг 2/2: замер через $modeLabel...",
+                    errorMessage = null,
+                )
+            }
+            val actRes = runCatching {
+                PulseEngine.runSample(modeLabel, isBaseline = false) { pct, step ->
+                    _pulseState.update { it.copy(progressPct = 50 + pct / 2, currentStep = step) }
+                }
+            }.getOrElse { err ->
+                _pulseState.update {
+                    it.copy(
+                        stage = PulseStage.ERROR,
+                        progressPct = 0,
+                        errorMessage = err.message ?: "Ошибка контрольного замера",
+                    )
+                }
+                return@launch
+            }
+            val verdict = PulseEngine.computeVerdict(
+                baselineSample,
+                actRes,
+                _storedState.value.settings.routingMode,
+            )
+            _pulseState.update {
+                it.copy(
+                    baseline = baselineSample,
+                    active = actRes,
+                    verdict = verdict,
+                    stage = PulseStage.COMPLETED,
+                    progressPct = 100,
+                    currentStep = "Диагностика завершена",
+                )
+            }
+        }
     }
 }

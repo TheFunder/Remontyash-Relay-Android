@@ -71,11 +71,15 @@ import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.vpn.RelayRuntimeState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun ServersScreen(
     stored: StoredRelayState,
-    runtime: RelayRuntimeState,
+    runtimeFlow: StateFlow<RelayRuntimeState>,
     updatingSubs: Boolean,
     testingDelays: Boolean,
     onSelectServer: (String) -> Unit,
@@ -90,6 +94,9 @@ fun ServersScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val runtimeConn by remember(runtimeFlow) {
+        runtimeFlow.map { it.connectionState to it.activeProxyName }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = ConnectionState.Disconnected to "")
     var search by remember { mutableStateOf("") }
     var activeGroup by remember { mutableStateOf("Все") }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -296,8 +303,8 @@ fun ServersScreen(
         } else {
             items(filtered, key = { it.id }) { node ->
                 val isSelected = stored.settings.selectedServerId == node.id
-                val isConnectedHere = runtime.connectionState == ConnectionState.Connected &&
-                    runtime.activeProxyName == node.name
+                val isConnectedHere = runtimeConn.first == ConnectionState.Connected &&
+                    runtimeConn.second == node.name
                 val isFav = node.id in favIds
                 ServerNodeRow(
                     node = node,

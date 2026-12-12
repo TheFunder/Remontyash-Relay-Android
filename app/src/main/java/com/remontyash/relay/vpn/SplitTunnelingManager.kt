@@ -43,7 +43,7 @@ object SplitTunnelingManager {
                     }
                 }
                 if (applied.isEmpty()) {
-                    throw IllegalStateException("Ни одно из выбранных для VPN приложений не установлено")
+                    throw IllegalStateException("Ни одно из выбранных для маршрутизации приложений не установлено")
                 }
             }
             SplitTunnelMode.DISALLOW_LIST -> {

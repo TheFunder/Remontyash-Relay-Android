@@ -45,7 +45,7 @@ fun UpdateDialog(state: UpdateState) {
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Обновление Remontyash Relay",
+                    text = "Обновление ${com.remontyash.relay.core.AppBrand.NAME}",
                     fontFamily = UnboundedFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
