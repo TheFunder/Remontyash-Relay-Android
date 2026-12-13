@@ -233,7 +233,7 @@ fun HomeScreen(
         // Main Hero Connection Panel
         FrostedCard(
             modifier = Modifier.graphicsLayer(),
-            radius = 18.dp,
+            radius = 24.dp,
             connectedGlow = isConnected,
             contentPadding = PaddingValues(16.dp),
         ) {
@@ -446,7 +446,7 @@ fun HomeScreen(
 
                 // Selector Strip
                 FrostedNested(
-                    radius = 8.dp,
+                    radius = 14.dp,
                     contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
                     onClick = onOpenServers,
                     modifier = Modifier.weight(1f),
@@ -508,7 +508,7 @@ fun HomeScreen(
 
         // Compact Switch List with 1px Dividers
         FrostedCard(
-            radius = 18.dp,
+            radius = 24.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(
@@ -581,7 +581,7 @@ fun HomeScreen(
 
         // Dense Bottom Telemetry Strip (Speed + Sparkline + Ping + Pulse)
         FrostedCard(
-            radius = 18.dp,
+            radius = 24.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(

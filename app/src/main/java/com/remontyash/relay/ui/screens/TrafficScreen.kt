@@ -190,7 +190,7 @@ private fun TrafficStatsSection(
         }
 
         item {
-            FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                 SectionLabel("Итоги сессии")
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -240,7 +240,7 @@ private fun TrafficStatsSection(
 
         if (runtime.appTrafficRows.isEmpty()) {
             item {
-                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(16.dp)) {
+                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(16.dp)) {
                     Text(
                         text = "Подключите Relay и откройте любое приложение — здесь появится живой учёт трафика по процессам.",
                         fontFamily = GolosFamily,
@@ -287,7 +287,7 @@ private fun SplitTunnelingSection(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                 SectionLabel("Режим Split-Tunneling")
                 Spacer(Modifier.height(8.dp))
                 Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -367,7 +367,7 @@ private fun RateCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    FrostedCard(modifier = modifier, radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+    FrostedCard(modifier = modifier, radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
             SectionLabel(label)

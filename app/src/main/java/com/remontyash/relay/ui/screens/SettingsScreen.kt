@@ -133,7 +133,7 @@ fun SettingsScreen(
 
         when (section) {
             0 -> {
-                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Оформление")
                     Spacer(Modifier.height(10.dp))
 
@@ -210,7 +210,7 @@ fun SettingsScreen(
             }
 
             1 -> {
-                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Маршрутизация и туннель")
                     Spacer(Modifier.height(10.dp))
 
@@ -275,7 +275,7 @@ fun SettingsScreen(
             }
 
             2 -> {
-                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Ядро Citrus и Geo-базы")
                     Spacer(Modifier.height(10.dp))
 
@@ -462,7 +462,7 @@ private fun LogsModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(520.dp),
-                radius = 18.dp,
+                radius = 24.dp,
                 isModal = true,
                 contentPadding = PaddingValues(14.dp),
             ) {

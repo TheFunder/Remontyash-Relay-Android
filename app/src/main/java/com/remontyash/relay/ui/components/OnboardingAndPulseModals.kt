@@ -110,7 +110,7 @@ fun OnboardingModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 18.dp,
+                radius = 24.dp,
                 isModal = true,
                 contentPadding = PaddingValues(18.dp),
             ) {
@@ -378,7 +378,7 @@ fun WhatsNewModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 18.dp,
+                radius = 24.dp,
                 isModal = true,
                 contentPadding = PaddingValues(18.dp),
             ) {
@@ -463,7 +463,7 @@ fun PulseDiagnosticModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 18.dp,
+                radius = 24.dp,
                 isModal = true,
                 contentPadding = PaddingValues(16.dp),
                 modifier = Modifier.heightIn(max = 640.dp),

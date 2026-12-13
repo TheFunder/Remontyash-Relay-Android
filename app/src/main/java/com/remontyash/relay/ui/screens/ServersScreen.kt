@@ -197,7 +197,7 @@ fun ServersScreen(
 
         if (stored.subscriptions.isNotEmpty()) {
             item {
-                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Подписки")
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,7 +215,7 @@ fun ServersScreen(
         }
 
         item {
-            FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -265,7 +265,7 @@ fun ServersScreen(
 
         if (filtered.isEmpty()) {
             item {
-                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(20.dp)) {
+                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(20.dp)) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -575,7 +575,7 @@ private fun AddImportDialog(
                 .padding(18.dp),
             contentAlignment = Alignment.Center,
         ) {
-            FrostedCard(radius = 18.dp, isModal = true, contentPadding = PaddingValues(16.dp)) {
+            FrostedCard(radius = 24.dp, isModal = true, contentPadding = PaddingValues(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

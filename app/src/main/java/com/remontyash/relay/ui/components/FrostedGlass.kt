@@ -131,7 +131,7 @@ private fun DrawScope.drawOutsideSoftShadow(
 @Composable
 fun FrostedCard(
     modifier: Modifier = Modifier,
-    radius: Dp = 18.dp,
+    radius: Dp = 24.dp,
     connectedGlow: Boolean = false,
     isModal: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(14.dp),
@@ -208,7 +208,7 @@ fun FrostedCard(
                     drawRect(brush = fallbackBrush)
                 }
             }
-            .border(width = 1.dp, brush = rimBrush, shape = shape)
+            .border(width = 0.75.dp, brush = rimBrush, shape = shape)
             .padding(contentPadding),
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -218,7 +218,7 @@ fun FrostedCard(
 @Composable
 fun FrostedNested(
     modifier: Modifier = Modifier,
-    radius: Dp = 12.dp,
+    radius: Dp = 16.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -256,7 +256,7 @@ fun FrostedChip(
     val colors = LocalRelayColors.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(7.dp),
+        shape = RoundedCornerShape(10.dp),
         color = if (accented) colors.accentSoft else colors.chip,
         contentColor = if (accented) colors.accent else colors.chipFg,
         border = BorderStroke(
@@ -406,7 +406,7 @@ fun FrostedBottomBar(
 ) {
     val colors = LocalRelayColors.current
     val backdrop = LocalGlassBackdropState.current
-    val radius = 20.dp
+    val radius = 24.dp
     val shape = remember { RoundedCornerShape(radius) }
     var posInRoot by remember { mutableStateOf(Offset.Zero) }
     val shadowPath = remember { Path() }
@@ -452,14 +452,14 @@ fun FrostedBottomBar(
                     drawRect(color = colors.card1)
                 }
             }
-            .border(BorderStroke(1.dp, rimBrush), shape)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .border(BorderStroke(0.75.dp, rimBrush), shape)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEach { item ->
             val selected = item.id == selectedId
-            val tileShape = RoundedCornerShape(12.dp)
+            val tileShape = RoundedCornerShape(16.dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -468,13 +468,13 @@ fun FrostedBottomBar(
                         if (selected) {
                             Modifier
                                 .background(colors.accentSoft)
-                                .border(1.dp, colors.accent.copy(alpha = 0.42f), tileShape)
+                                .border(0.75.dp, colors.accent.copy(alpha = 0.42f), tileShape)
                         } else {
                             Modifier
                         }
                     )
                     .bounceClickable(scaleTarget = 0.96f, haptic = true) { onSelect(item.id) }
-                    .padding(vertical = 7.dp),
+                    .padding(vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -482,13 +482,14 @@ fun FrostedBottomBar(
                         imageVector = item.icon,
                         contentDescription = item.label,
                         tint = if (selected) colors.accent else colors.text2,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(1.dp))
                     Text(
                         text = item.label,
                         fontFamily = GolosFamily,
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) colors.accent else colors.text2,
                         maxLines = 1,
@@ -508,8 +509,8 @@ fun <T> FrostedPillSwitch(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val outerShape = remember { RoundedCornerShape(10.dp) }
-    val innerShape = remember { RoundedCornerShape(8.dp) }
+    val outerShape = remember { RoundedCornerShape(14.dp) }
+    val innerShape = remember { RoundedCornerShape(11.dp) }
     Row(
         modifier = modifier
             .clip(outerShape)
