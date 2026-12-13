@@ -39,15 +39,11 @@ private fun darkPalette(preset: BackdropPreset, conn: ConnectionState): MeshPale
         Rgb(0.40f, 0.25f, 0.07f), Rgb(0.50f, 0.32f, 0.08f),
         Rgb(0.45f, 0.20f, 0.07f), Rgb(0.52f, 0.36f, 0.12f)
     )
-    ConnectionState.Connected -> arrayOf(
-        Rgb(0.07f, 0.45f, 0.54f), Rgb(0.06f, 0.36f, 0.50f),
-        Rgb(0.09f, 0.50f, 0.40f), Rgb(0.12f, 0.52f, 0.56f)
-    )
     is ConnectionState.Error -> arrayOf(
         Rgb(0.42f, 0.10f, 0.14f), Rgb(0.52f, 0.14f, 0.20f),
         Rgb(0.36f, 0.08f, 0.16f), Rgb(0.48f, 0.16f, 0.18f)
     )
-    ConnectionState.Disconnected -> when (preset) {
+    ConnectionState.Connected, ConnectionState.Disconnected -> when (preset) {
         BackdropPreset.SPOTIFY_WRAPPED -> arrayOf(Rgb(0.06f, 0.48f, 0.58f), Rgb(0.09f, 0.34f, 0.58f), Rgb(0.06f, 0.52f, 0.44f), Rgb(0.22f, 0.24f, 0.56f))
         BackdropPreset.GRAPHITE_CORE -> arrayOf(Rgb(0.18f, 0.22f, 0.30f), Rgb(0.22f, 0.27f, 0.37f), Rgb(0.28f, 0.33f, 0.43f), Rgb(0.15f, 0.30f, 0.35f))
         BackdropPreset.KERNEL_MATRIX -> arrayOf(Rgb(0.05f, 0.33f, 0.22f), Rgb(0.06f, 0.42f, 0.30f), Rgb(0.10f, 0.37f, 0.18f), Rgb(0.05f, 0.30f, 0.38f))
@@ -63,15 +59,11 @@ private fun lightPalette(preset: BackdropPreset, conn: ConnectionState): MeshPal
         Rgb(0.92f, 0.72f, 0.42f), Rgb(0.945f, 0.785f, 0.48f),
         Rgb(0.93f, 0.68f, 0.45f), Rgb(0.96f, 0.84f, 0.60f)
     )
-    ConnectionState.Connected -> arrayOf(
-        Rgb(0.34f, 0.76f, 0.62f), Rgb(0.31f, 0.73f, 0.79f),
-        Rgb(0.48f, 0.81f, 0.56f), Rgb(0.58f, 0.85f, 0.76f)
-    )
     is ConnectionState.Error -> arrayOf(
         Rgb(0.91f, 0.49f, 0.54f), Rgb(0.935f, 0.58f, 0.62f),
         Rgb(0.86f, 0.41f, 0.48f), Rgb(0.95f, 0.67f, 0.70f)
     )
-    ConnectionState.Disconnected -> when (preset) {
+    ConnectionState.Connected, ConnectionState.Disconnected -> when (preset) {
         BackdropPreset.SPOTIFY_WRAPPED -> arrayOf(Rgb(0.35f, 0.72f, 0.62f), Rgb(0.32f, 0.67f, 0.82f), Rgb(0.48f, 0.52f, 0.86f), Rgb(0.60f, 0.82f, 0.76f))
         BackdropPreset.GRAPHITE_CORE -> arrayOf(Rgb(0.68f, 0.72f, 0.78f), Rgb(0.61f, 0.66f, 0.73f), Rgb(0.74f, 0.78f, 0.84f), Rgb(0.81f, 0.84f, 0.89f))
         BackdropPreset.KERNEL_MATRIX -> arrayOf(Rgb(0.34f, 0.71f, 0.59f), Rgb(0.30f, 0.68f, 0.73f), Rgb(0.50f, 0.78f, 0.45f), Rgb(0.62f, 0.84f, 0.72f))
@@ -103,6 +95,7 @@ uniform float3 uPal3;
 uniform float3 uBase;
 uniform float uDark;
 uniform float uFreq;
+uniform float uFlash;
 
 float hash(float2 p) {
     p = fract(p * float2(123.34, 345.45));
@@ -175,6 +168,15 @@ half4 main(float2 fragCoord) {
     col *= mix(0.84, 1.0, vig);
     col += float3(0.045, 0.11, 0.11) * exp(-2.2 * length(uv - float2(-0.75, 0.62))) * mix(0.4, 1.0, uDark);
 
+    if (uFlash > 0.0 && uFlash < 1.0) {
+        float waveR = uFlash * 1.85;
+        float dist = length(uv);
+        float ring = exp(-pow((dist - waveR) * 3.6, 2.0));
+        float env = sin(uFlash * 3.14159265) * (1.0 - uFlash * 0.3);
+        float3 flashCol = float3(0.08, 0.78, 0.72);
+        col += flashCol * (ring * 0.42 + 0.08) * env;
+    }
+
     return half4(clamp(col, 0.0, 1.0), 1.0);
 }
 """
@@ -201,6 +203,16 @@ fun LivingBackdrop(
     }
 
     val simTimeState = remember { mutableFloatStateOf(0f) }
+    val flashState = remember { mutableFloatStateOf(0f) }
+    val prevConnRef = remember { arrayOf<ConnectionState>(connection) }
+
+    LaunchedEffect(connection) {
+        val prev = prevConnRef[0]
+        prevConnRef[0] = connection
+        if (connection == ConnectionState.Connected && prev != ConnectionState.Connected) {
+            flashState.floatValue = 0.001f
+        }
+    }
 
     val frameStepNs = when (quality) {
         GraphicsQuality.HIGH -> 22_000_000L // ~45 fps
@@ -208,7 +220,7 @@ fun LivingBackdrop(
         GraphicsQuality.LITE -> 66_000_000L // ~15 fps radial gradient
     }
 
-    LaunchedEffect(lifecycleOwner, animated, targetPalette, quality) {
+    LaunchedEffect(lifecycleOwner, animated, targetPalette, quality, connection) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var lastNs = withFrameNanos { it }
             var accNs = 0L
@@ -237,6 +249,11 @@ fun LivingBackdrop(
                     curPalette[i][1] += dg * blend
                     curPalette[i][2] += db * blend
                 }
+                if (flashState.floatValue > 0f) {
+                    val nextFlash = flashState.floatValue + (dt / 1.8f)
+                    flashState.floatValue = if (nextFlash >= 1f) 0f else nextFlash
+                    settling = true
+                }
                 if (animated) {
                     simTimeState.floatValue += dt
                 } else if (!settling) {
@@ -256,6 +273,7 @@ fun LivingBackdrop(
         AgslMeshBackdrop(
             modifier = isolatedMod,
             simTimeState = simTimeState,
+            flashState = flashState,
             intensity = intensityNorm,
             curPalette = curPalette,
             base = base,
@@ -267,6 +285,7 @@ fun LivingBackdrop(
         FallbackMeshBackdrop(
             modifier = isolatedMod,
             simTimeState = simTimeState,
+            flashState = flashState,
             intensity = intensityNorm,
             curPalette = curPalette,
             base = base,
@@ -279,6 +298,7 @@ fun LivingBackdrop(
 private fun AgslMeshBackdrop(
     modifier: Modifier,
     simTimeState: State<Float>,
+    flashState: State<Float>,
     intensity: Float,
     curPalette: Array<FloatArray>,
     base: Rgb,
@@ -301,6 +321,7 @@ private fun AgslMeshBackdrop(
         shader.setFloatUniform("uBase", base.r, base.g, base.b)
         shader.setFloatUniform("uDark", if (dark) 1f else 0f)
         shader.setFloatUniform("uFreq", freq)
+        shader.setFloatUniform("uFlash", flashState.value)
         drawRect(brush = brush)
     }
 }
@@ -309,6 +330,7 @@ private fun AgslMeshBackdrop(
 private fun FallbackMeshBackdrop(
     modifier: Modifier,
     simTimeState: State<Float>,
+    flashState: State<Float>,
     intensity: Float,
     curPalette: Array<FloatArray>,
     base: Rgb,
@@ -334,6 +356,22 @@ private fun FallbackMeshBackdrop(
                 ),
                 radius = radius,
                 center = centers[i],
+            )
+        }
+        val flash = flashState.value
+        if (flash > 0f && flash < 1f) {
+            val env = sin(flash * Math.PI.toFloat()) * (1f - flash * 0.3f)
+            val waveR = maxOf(size.width, size.height) * (0.25f + flash * 0.95f)
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            val fc = Color(0.08f, 0.78f, 0.72f, 0.38f * env)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(fc.copy(alpha = 0.08f * env), fc, Color.Transparent),
+                    center = center,
+                    radius = waveR,
+                ),
+                radius = waveR,
+                center = center,
             )
         }
     }

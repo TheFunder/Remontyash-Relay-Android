@@ -111,7 +111,6 @@ fun FrostedCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRelayColors.current
-    val quality = LocalGraphicsQuality.current
     val rgbEnabled = LocalRgbAccent.current && rgbAccent
     val shape = remember(radius) { RoundedCornerShape(radius) }
     val borderBrush = remember(colors.glassHighlight, colors.glassBorder) {
@@ -119,32 +118,10 @@ fun FrostedCard(
             colors = listOf(colors.glassHighlight, colors.glassBorder, colors.glassBorder.copy(alpha = 0.25f))
         )
     }
-    val frostFill = remember(colors.card1) {
-        Brush.verticalGradient(
-            colors = listOf(
-                colors.card1.copy(alpha = (colors.card1.alpha + 0.05f).coerceAtMost(0.95f)),
-                colors.card1,
-            )
-        )
-    }
-    val elevation = when (quality) {
-        GraphicsQuality.HIGH -> if (colors.dark) 4.dp else 3.dp
-        GraphicsQuality.BALANCED, GraphicsQuality.LITE -> 0.dp
-    }
-    val cardMod = if (elevation > 0.dp) {
-        modifier.shadow(
-            elevation = elevation,
-            shape = shape,
-            ambientColor = Color.Black.copy(alpha = 0.20f),
-            spotColor = Color.Black.copy(alpha = 0.20f),
-        )
-    } else {
-        modifier
-    }
     Box(
-        modifier = cardMod
+        modifier = modifier
             .clip(shape)
-            .background(frostFill)
+            .background(colors.card1)
             .then(
                 if (rgbEnabled) Modifier.rgbAccentBorder(true, shape)
                 else Modifier.border(width = 1.dp, brush = borderBrush, shape = shape)
@@ -158,7 +135,7 @@ fun FrostedCard(
 @Composable
 fun FrostedNested(
     modifier: Modifier = Modifier,
-    radius: Dp = 16.dp,
+    radius: Dp = 14.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -377,22 +354,15 @@ fun FrostedBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val quality = LocalGraphicsQuality.current
     val shape = remember { RoundedCornerShape(26.dp) }
     val borderBrush = remember(colors.glassHighlight, colors.glassBorder) {
         Brush.verticalGradient(colors = listOf(colors.glassHighlight, colors.glassBorder))
     }
-    val barMod = if (quality != GraphicsQuality.LITE) {
-        modifier
-            .fillMaxWidth()
-            .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.30f))
-    } else {
-        modifier.fillMaxWidth()
-    }
     Row(
-        modifier = barMod
+        modifier = modifier
+            .fillMaxWidth()
             .clip(shape)
-            .background(colors.modal.copy(alpha = if (colors.dark) 0.84f else 0.90f))
+            .background(colors.modal.copy(alpha = if (colors.dark) 0.88f else 0.92f))
             .border(BorderStroke(1.dp, borderBrush), shape)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,

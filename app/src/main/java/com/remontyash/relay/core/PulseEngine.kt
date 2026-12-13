@@ -3,6 +3,7 @@ package com.remontyash.relay.core
 import com.remontyash.relay.data.RoutingMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -21,7 +22,6 @@ import kotlin.math.roundToInt
 enum class PulseStage {
     IDLE,
     RUNNING_BASELINE,
-    SWITCHING_TO_ACTIVE,
     RUNNING_ACTIVE,
     COMPLETED,
     ERROR,
@@ -83,9 +83,18 @@ data class PulseState(
 object PulseEngine {
     private val probeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(4500, TimeUnit.MILLISECONDS)
-            .writeTimeout(3500, TimeUnit.MILLISECONDS)
+            .connectTimeout(1500, TimeUnit.MILLISECONDS)
+            .readTimeout(2000, TimeUnit.MILLISECONDS)
+            .writeTimeout(2000, TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    private val speedClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(1500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .writeTimeout(2500, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .build()
     }
@@ -173,28 +182,25 @@ object PulseEngine {
         var losses = 0
         val url = if (isBaseline && isRu) "https://ya.ru/generate_204" else "https://cp.cloudflare.com/generate_204"
 
+        // Discard first cold DNS + TLS handshake so keep-alive probes measure true RTT
+        runCatching {
+            val warm = Request.Builder().url(url).head().build()
+            probeClient.newCall(warm).execute().use { }
+        }
+
         for (i in 0 until probes) {
             val start = System.nanoTime()
-            val ok = if (isBaseline && isRu) {
-                runCatching {
-                    Socket().use { sock ->
-                        sock.connect(InetSocketAddress("ya.ru", 443), 2000)
-                    }
-                    true
-                }.getOrDefault(false)
-            } else {
-                runCatching {
-                    val req = Request.Builder().url(url).head().build()
-                    probeClient.newCall(req).execute().use { it.code < 500 }
-                }.getOrDefault(false)
-            }
+            val ok = runCatching {
+                val req = Request.Builder().url(url).head().build()
+                probeClient.newCall(req).execute().use { it.code < 500 }
+            }.getOrDefault(false)
             if (ok) {
                 val ms = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
                 samples += ms
             } else {
                 losses += 1
             }
-            if (i + 1 < probes) delay(80L)
+            if (i + 1 < probes) delay(60L)
         }
 
         val lossPct = (losses * 100) / probes
@@ -210,59 +216,89 @@ object PulseEngine {
         return Triple(avg, jitter, lossPct)
     }
 
-    private fun downloadOnce(url: String): Double? = runCatching {
+    private fun downloadStreamBytes(url: String, deadlineNs: Long): Long = runCatching {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
             .build()
-        val start = System.nanoTime()
-        probeClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching null
-            val stream = resp.body?.byteStream() ?: return@runCatching null
-            val buf = ByteArray(16 * 1024)
+        speedClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching 0L
+            val stream = resp.body?.byteStream() ?: return@runCatching 0L
+            val buf = ByteArray(32 * 1024)
             var total = 0L
-            val maxDurNs = 3_400_000_000L
-            val maxBytes = 3L * 1024L * 1024L
-            while (System.nanoTime() - start < maxDurNs && total < maxBytes) {
+            val maxBytes = 50L * 1024L * 1024L
+            while (System.nanoTime() < deadlineNs && total < maxBytes) {
                 val n = stream.read(buf)
                 if (n <= 0) break
                 total += n
             }
-            if (total < 16_384L) return@runCatching null
-            val secs = ((System.nanoTime() - start) / 1_000_000_000.0).coerceAtLeast(0.08)
-            val mbps = (total * 8.0) / (secs * 1_000_000.0)
-            (mbps * 10.0).roundToInt() / 10.0
+            total
         }
-    }.getOrNull()
+    }.getOrDefault(0L)
 
-    private fun measureDownloadMbps(isBaseline: Boolean, isRu: Boolean): Double? {
+    private suspend fun downloadParallelMbps(urls: List<String>): Double? = coroutineScope {
+        for (url in urls) {
+            val start = System.nanoTime()
+            val deadline = start + 2_500_000_000L
+            val bytesList = (0 until 3).map {
+                async(Dispatchers.IO) { downloadStreamBytes(url, deadline) }
+            }.awaitAll()
+            val total = bytesList.sum()
+            if (total >= 32_768L) {
+                val secs = ((System.nanoTime() - start) / 1_000_000_000.0).coerceAtLeast(0.10)
+                val mbps = (total * 8.0) / (secs * 1_000_000.0)
+                return@coroutineScope (mbps * 10.0).roundToInt() / 10.0
+            }
+        }
+        null
+    }
+
+    private suspend fun measureDownloadMbps(isBaseline: Boolean, isRu: Boolean): Double? {
         return if (isBaseline && isRu) {
-            downloadOnce("https://mirror.yandex.ru/debian/ls-lR.gz")
-                ?: downloadOnce("https://speed.cloudflare.com/__down?bytes=3000000")
+            downloadParallelMbps(
+                listOf(
+                    "https://mirror.yandex.ru/debian/ls-lR.gz",
+                    "https://speedtest.selectel.ru/10MB",
+                    "https://speed.cloudflare.com/__down?bytes=10000000",
+                )
+            )
         } else {
-            downloadOnce("https://speed.cloudflare.com/__down?bytes=3000000")
-                ?: downloadOnce("https://mirror.yandex.ru/debian/ls-lR.gz")
+            downloadParallelMbps(
+                listOf(
+                    "https://speed.cloudflare.com/__down?bytes=10000000",
+                    "https://mirror.yandex.ru/debian/ls-lR.gz",
+                )
+            )
         }
     }
 
-    private fun uploadOnce(url: String): Double? = runCatching {
-        val payload = ByteArray(512 * 1024) { 'A'.code.toByte() }
+    private fun uploadStreamBytes(url: String, payloadSize: Int): Long = runCatching {
+        val payload = ByteArray(payloadSize) { 'A'.code.toByte() }
         val req = Request.Builder()
             .url(url)
             .post(payload.toRequestBody("application/octet-stream".toMediaType()))
             .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
             .build()
-        val start = System.nanoTime()
-        probeClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching null
-            val secs = ((System.nanoTime() - start) / 1_000_000_000.0).coerceAtLeast(0.05)
-            val mbps = (payload.size * 8.0) / (secs * 1_000_000.0)
-            (mbps * 10.0).roundToInt() / 10.0
+        speedClient.newCall(req).execute().use { resp ->
+            if (resp.isSuccessful) payload.size.toLong() else 0L
         }
-    }.getOrNull()
+    }.getOrDefault(0L)
 
-    private fun measureUploadMbps(): Double? =
-        uploadOnce("https://speed.cloudflare.com/__up") ?: uploadOnce("https://httpbin.org/post")
+    private suspend fun measureUploadMbps(): Double? = coroutineScope {
+        val payloadBytes = 1024 * 1024
+        for (url in listOf("https://speed.cloudflare.com/__up", "https://httpbin.org/post")) {
+            val start = System.nanoTime()
+            val sent = (0 until 2).map {
+                async(Dispatchers.IO) { uploadStreamBytes(url, payloadBytes) }
+            }.awaitAll().sum()
+            if (sent > 0L) {
+                val secs = ((System.nanoTime() - start) / 1_000_000_000.0).coerceAtLeast(0.08)
+                val mbps = (sent * 8.0) / (secs * 1_000_000.0)
+                return@coroutineScope (mbps * 10.0).roundToInt() / 10.0
+            }
+        }
+        null
+    }
 
     private fun checkHttpService(id: String, label: String, cat: String, url: String): ServiceCheck {
         val start = System.nanoTime()
@@ -294,14 +330,14 @@ object PulseEngine {
 
     private suspend fun checkAllServices(): List<ServiceCheck> = coroutineScope {
         listOf(
-            async { checkHttpService("gosuslugi", "Госуслуги", "ru", "https://www.gosuslugi.ru/") },
-            async { checkHttpService("sber", "Сбербанк", "ru", "https://www.sberbank.ru/") },
-            async { checkHttpService("yandex", "Яндекс", "ru", "https://ya.ru/generate_204") },
-            async { checkHttpService("youtube", "YouTube", "global", "https://www.youtube.com/generate_204") },
-            async { checkHttpService("discord", "Discord", "global", "https://discord.com/api/v10/gateway") },
-            async { checkHttpService("github", "GitHub", "global", "https://api.github.com/") },
-            async { checkTelegram() },
-        ).map { it.await() }
+            async(Dispatchers.IO) { checkHttpService("gosuslugi", "Госуслуги", "ru", "https://esia.gosuslugi.ru/") },
+            async(Dispatchers.IO) { checkHttpService("yandex", "Яндекс", "ru", "https://ya.ru/generate_204") },
+            async(Dispatchers.IO) { checkHttpService("vk", "VK", "ru", "https://vk.com/") },
+            async(Dispatchers.IO) { checkHttpService("youtube", "YouTube", "global", "https://www.youtube.com/generate_204") },
+            async(Dispatchers.IO) { checkHttpService("discord", "Discord", "global", "https://discord.com/api/v10/gateway") },
+            async(Dispatchers.IO) { checkHttpService("github", "GitHub", "global", "https://api.github.com/") },
+            async(Dispatchers.IO) { checkTelegram() },
+        ).awaitAll()
     }
 
     private fun checkTelegram(): ServiceCheck {
@@ -309,7 +345,7 @@ object PulseEngine {
         if (web.reachable) return web
         val start = System.nanoTime()
         val dcOk = runCatching {
-            Socket().use { s -> s.connect(InetSocketAddress("149.154.167.50", 443), 2500) }
+            Socket().use { s -> s.connect(InetSocketAddress("149.154.167.50", 443), 1500) }
             true
         }.getOrDefault(false)
         return if (dcOk) {
@@ -429,7 +465,7 @@ object PulseEngine {
         }
         if (ruInRu) {
             findings += if (ruDirectOk) {
-                "Сервисы РФ (банки и госсервисы) отвечают напрямую без задержек."
+                "Сервисы РФ (Госуслуги, Яндекс, VK) отвечают напрямую без задержек."
             } else {
                 "Замечена деградация доступа к сервисам РФ — проверьте «Умный обход (Без РФ)»."
             }

@@ -55,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -332,12 +331,6 @@ fun HomeScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(52.dp)
-                        .shadow(
-                            elevation = if (connState == ConnectionState.Connected) 8.dp else 4.dp,
-                            shape = RoundedCornerShape(999.dp),
-                            ambientColor = btnBg,
-                            spotColor = btnBg,
-                        )
                         .clip(RoundedCornerShape(999.dp))
                         .background(
                             Brush.verticalGradient(

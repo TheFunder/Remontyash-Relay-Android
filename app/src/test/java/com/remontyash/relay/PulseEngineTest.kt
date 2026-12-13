@@ -28,8 +28,8 @@ class PulseEngineTest {
             uploadMbps = down * 0.5,
             services = listOf(
                 svc("gosuslugi", "Госуслуги", "ru", ruOk, if (ruOk) 25 else null),
-                svc("sber", "Сбербанк", "ru", ruOk, if (ruOk) 22 else null),
                 svc("yandex", "Яндекс", "ru", ruOk, if (ruOk) 18 else null),
+                svc("vk", "VK", "ru", ruOk, if (ruOk) 22 else null),
                 svc("youtube", "YouTube", "global", globalOk, if (globalOk) 45 else null),
                 svc("discord", "Discord", "global", globalOk, if (globalOk) 48 else null),
                 svc("github", "GitHub", "global", globalOk, if (globalOk) 52 else null),
@@ -47,6 +47,7 @@ class PulseEngineTest {
         assertEquals("Отлично", verdict.grade)
         assertTrue(verdict.ruDirectOk)
         assertEquals(4, verdict.unlockedServices.size)
+        assertFalse(active.services.any { it.id == "sber" })
         assertFalse(verdict.hints.any { it.actionKind == "switch_node" })
         assertTrue(verdict.hints.any { it.actionKind == "copy_report" })
     }

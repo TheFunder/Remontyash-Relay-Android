@@ -566,6 +566,17 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runPulseBaseline(forceRefresh: Boolean = true) {
+        if (isTunnelActive()) {
+            _pulseState.update {
+                it.copy(
+                    stage = PulseStage.ERROR,
+                    progressPct = 0,
+                    currentStep = "",
+                    errorMessage = "Отключите маршрут на главной, чтобы замерить чистый канал провайдера",
+                )
+            }
+            return
+        }
         pulseJob?.cancel()
         pulseJob = viewModelScope.launch {
             val existing = _pulseState.value.baseline
@@ -580,14 +591,6 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 return@launch
-            }
-
-            val wasConnected = isTunnelActive()
-            if (wasConnected) {
-                disconnect()
-                withTimeoutOrNull(6000L) {
-                    runtimeState.first { it.connectionState == ConnectionState.Disconnected }
-                }
             }
 
             _pulseState.update {
@@ -616,7 +619,6 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         currentStep = "Эталонный профиль обновлён",
                     )
                 }
-                if (wasConnected) connectSelected()
             }.onFailure { err ->
                 _pulseState.update {
                     it.copy(
@@ -625,7 +627,6 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         errorMessage = err.message ?: "Ошибка замера эталона",
                     )
                 }
-                if (wasConnected) connectSelected()
             }
         }
     }
@@ -648,14 +649,14 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             _pulseState.update {
                 it.copy(
                     stage = PulseStage.RUNNING_ACTIVE,
-                    progressPct = 55,
+                    progressPct = 8,
                     currentStep = "Замер через $modeLabel...",
                     errorMessage = null,
                 )
             }
             val res = runCatching {
                 PulseEngine.runSample(modeLabel, isBaseline = false) { pct, step ->
-                    _pulseState.update { it.copy(progressPct = 50 + pct / 2, currentStep = step) }
+                    _pulseState.update { it.copy(progressPct = pct, currentStep = step) }
                 }
             }
             res.onSuccess { sample ->
@@ -681,133 +682,6 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         errorMessage = err.message ?: "Ошибка замера через туннель",
                     )
                 }
-            }
-        }
-    }
-
-    fun runPulseFull(forceRefresh: Boolean = false) {
-        pulseJob?.cancel()
-        pulseJob = viewModelScope.launch {
-            val now = System.currentTimeMillis() / 1000L
-            val cachedBase = _pulseState.value.baseline?.takeIf { !forceRefresh && (now - it.timestampEpoch) < 1800L }
-            val baselineSample = if (cachedBase != null) {
-                cachedBase
-            } else {
-                val wasConnected = isTunnelActive()
-                if (wasConnected) {
-                    disconnect()
-                    withTimeoutOrNull(6000L) {
-                        runtimeState.first { it.connectionState == ConnectionState.Disconnected }
-                    }
-                }
-                _pulseState.update {
-                    it.copy(
-                        stage = PulseStage.RUNNING_BASELINE,
-                        progressPct = 8,
-                        currentStep = "Шаг 1/2: замер прямого канала...",
-                        errorMessage = null,
-                    )
-                }
-                val baseRes = runCatching {
-                    PulseEngine.runSample("Прямой канал", isBaseline = true) { pct, step ->
-                        _pulseState.update { it.copy(progressPct = pct / 2, currentStep = step) }
-                    }
-                }.getOrElse { err ->
-                    _pulseState.update {
-                        it.copy(
-                            stage = PulseStage.ERROR,
-                            progressPct = 0,
-                            errorMessage = err.message ?: "Ошибка замера эталона",
-                        )
-                    }
-                    if (wasConnected) connectSelected()
-                    return@launch
-                }
-                _pulseState.update { it.copy(baseline = baseRes) }
-
-                if (wasConnected) {
-                    _pulseState.update {
-                        it.copy(
-                            stage = PulseStage.SWITCHING_TO_ACTIVE,
-                            progressPct = 50,
-                            currentStep = "Восстановление туннеля для шага 2...",
-                        )
-                    }
-                    connectSelected()
-                    val reconnected = withTimeoutOrNull(10_000L) {
-                        runtimeState.first { it.connectionState == ConnectionState.Connected }
-                    } != null
-                    if (!reconnected) {
-                        _pulseState.update {
-                            it.copy(
-                                stage = PulseStage.ERROR,
-                                progressPct = 0,
-                                errorMessage = "Не удалось восстановить туннель для контрольного замера",
-                            )
-                        }
-                        return@launch
-                    }
-                }
-                baseRes
-            }
-
-            if (runtimeState.value.connectionState != ConnectionState.Connected) {
-                val verdict = PulseEngine.computeVerdict(
-                    baselineSample,
-                    baselineSample,
-                    _storedState.value.settings.routingMode,
-                )
-                _pulseState.update {
-                    it.copy(
-                        baseline = baselineSample,
-                        active = baselineSample,
-                        verdict = verdict,
-                        stage = PulseStage.COMPLETED,
-                        progressPct = 100,
-                        currentStep = "Эталон измерен (подключите узел для сравнения «До / После»)",
-                    )
-                }
-                return@launch
-            }
-
-            val nodeLabel = runtimeState.value.activeProxyName.ifBlank { "Relay" }
-            val modeLabel = "TUN Mode ($nodeLabel)"
-            _pulseState.update {
-                it.copy(
-                    stage = PulseStage.RUNNING_ACTIVE,
-                    progressPct = 55,
-                    currentStep = "Шаг 2/2: замер через $modeLabel...",
-                    errorMessage = null,
-                )
-            }
-            val actRes = runCatching {
-                PulseEngine.runSample(modeLabel, isBaseline = false) { pct, step ->
-                    _pulseState.update { it.copy(progressPct = 50 + pct / 2, currentStep = step) }
-                }
-            }.getOrElse { err ->
-                _pulseState.update {
-                    it.copy(
-                        stage = PulseStage.ERROR,
-                        progressPct = 0,
-                        errorMessage = err.message ?: "Ошибка контрольного замера",
-                    )
-                }
-                return@launch
-            }
-            val verdict = PulseEngine.computeVerdict(
-                baselineSample,
-                actRes,
-                _storedState.value.settings.routingMode,
-            )
-            _pulseState.update {
-                it.copy(
-                    baseline = baselineSample,
-                    active = actRes,
-                    verdict = verdict,
-                    stage = PulseStage.COMPLETED,
-                    progressPct = 100,
-                    currentStep = "Диагностика завершена",
-                )
             }
         }
     }

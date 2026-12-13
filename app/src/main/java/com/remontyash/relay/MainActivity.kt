@@ -332,7 +332,6 @@ class MainActivity : ComponentActivity() {
                             onboardingDismissed = true
                             viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
                             showPulse = true
-                            viewModel.runPulseFull(true)
                         },
                     )
                 } else if (showWhatsNew) {
@@ -354,7 +353,6 @@ class MainActivity : ComponentActivity() {
                         pulse = pulseState,
                         isConnected = rootConnection == com.remontyash.relay.data.ConnectionState.Connected,
                         routingMode = stored.settings.routingMode,
-                        onRunFull = { force -> viewModel.runPulseFull(force) },
                         onRunBaseline = { viewModel.runPulseBaseline(true) },
                         onRunActive = { viewModel.runPulseActive() },
                         onCancel = { viewModel.cancelPulse() },

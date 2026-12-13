@@ -410,7 +410,6 @@ fun PulseDiagnosticModal(
     pulse: PulseState,
     isConnected: Boolean,
     routingMode: RoutingMode,
-    onRunFull: (Boolean) -> Unit,
     onRunBaseline: () -> Unit,
     onRunActive: () -> Unit,
     onCancel: () -> Unit,
@@ -424,7 +423,6 @@ fun PulseDiagnosticModal(
     var copiedReport by remember { mutableStateOf(false) }
 
     val busy = pulse.stage == PulseStage.RUNNING_BASELINE ||
-        pulse.stage == PulseStage.SWITCHING_TO_ACTIVE ||
         pulse.stage == PulseStage.RUNNING_ACTIVE
 
     Dialog(
@@ -477,42 +475,60 @@ fun PulseDiagnosticModal(
                 ) {
                     Spacer(Modifier.height(4.dp))
                     Button(
-                        enabled = !busy,
-                        onClick = { onRunFull(false) },
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                        enabled = !busy && !isConnected,
+                        onClick = onRunBaseline,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (busy) "Идёт замер..." else "Полный тест «До / После»",
+                            text = "Замерить прямой канал (До)",
                             fontFamily = GolosFamily,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                         )
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            enabled = !busy,
-                            onClick = onRunBaseline,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Эталон (До)", fontFamily = GolosFamily, fontSize = 12.sp, maxLines = 1)
+                    Button(
+                        enabled = !busy && isConnected,
+                        onClick = onRunActive,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isConnected) colors.accent else colors.control,
+                            contentColor = if (isConnected) colors.onAccent else colors.text2,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Замерить активный маршрут (После)",
+                            fontFamily = GolosFamily,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+
+                    if (isConnected && !busy) {
+                        FrostedNested(radius = 12.dp, contentPadding = PaddingValues(10.dp)) {
+                            Text(
+                                text = "Отключите маршрут на главной, чтобы замерить чистый канал провайдера",
+                                fontFamily = GolosFamily,
+                                fontSize = 11.5.sp,
+                                color = colors.accent,
+                            )
                         }
-                        if (isConnected) {
-                            OutlinedButton(
-                                enabled = !busy,
-                                onClick = onRunActive,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Через туннель", fontFamily = GolosFamily, fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-                        if (busy) {
-                            OutlinedButton(onClick = onCancel) {
-                                Text("Стоп", fontFamily = GolosFamily, fontSize = 12.sp, color = colors.danger)
-                            }
-                        } else if (pulse.baseline != null || pulse.active != null) {
-                            OutlinedButton(onClick = onReset) {
-                                Text("Сброс", fontFamily = GolosFamily, fontSize = 12.sp, color = colors.text2)
+                    }
+
+                    if (busy || pulse.baseline != null || pulse.active != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            if (busy) {
+                                OutlinedButton(onClick = onCancel) {
+                                    Text("Отменить", fontFamily = GolosFamily, fontSize = 12.sp, color = colors.danger)
+                                }
+                            } else {
+                                OutlinedButton(onClick = onReset) {
+                                    Text("Сбросить", fontFamily = GolosFamily, fontSize = 12.sp, color = colors.text2)
+                                }
                             }
                         }
                     }

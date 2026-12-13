@@ -198,11 +198,19 @@ data class GeoDatabaseStatus(
 )
 
 object Formatters {
+    fun brandLabel(raw: String): String {
+        return raw
+            .replace(Regex("remontyash\\s*vpn", RegexOption.IGNORE_CASE), "ASTAT Cloud")
+            .replace(Regex("remontyash\\s*relay", RegexOption.IGNORE_CASE), "ASTAT")
+            .replace(Regex("remontyash", RegexOption.IGNORE_CASE), "ASTAT")
+    }
+
     fun cleanNodeName(name: String, countryCode: String?): String {
+        val branded = brandLabel(name)
         val stripped = buildString {
             var i = 0
-            while (i < name.length) {
-                val cp = name.codePointAt(i)
+            while (i < branded.length) {
+                val cp = branded.codePointAt(i)
                 val count = Character.charCount(cp)
                 if (cp !in 0x1F1E6..0x1F1FF) {
                     appendCodePoint(cp)
@@ -221,7 +229,7 @@ object Formatters {
         } else {
             stripped
         }
-        return normalizeLegacyPrefix(cleaned).ifBlank { name.trim() }
+        return normalizeLegacyPrefix(cleaned).ifBlank { branded.trim() }
     }
 
     fun normalizeLegacyPrefix(raw: String): String {
