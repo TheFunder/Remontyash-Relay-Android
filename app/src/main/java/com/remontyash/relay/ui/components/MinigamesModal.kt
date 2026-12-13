@@ -128,8 +128,8 @@ fun MinigamesModal(
         ) {
             FrostedCard(
                 modifier = Modifier.fillMaxWidth(),
-                radius = 24.dp,
-                contentPadding = PaddingValues(16.dp),
+                radius = 12.dp,
+                contentPadding = PaddingValues(14.dp),
             ) {
                 Column(
                     modifier = Modifier.verticalScroll(

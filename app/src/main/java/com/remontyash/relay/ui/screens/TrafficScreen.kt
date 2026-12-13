@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -189,7 +190,7 @@ private fun TrafficStatsSection(
         }
 
         item {
-            FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
+            FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
                 SectionLabel("Итоги сессии")
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -204,6 +205,7 @@ private fun TrafficStatsSection(
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                             color = colors.accent,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -214,6 +216,7 @@ private fun TrafficStatsSection(
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                             color = colors.text1,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -224,6 +227,7 @@ private fun TrafficStatsSection(
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                             color = colors.text1,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                 }
@@ -236,9 +240,9 @@ private fun TrafficStatsSection(
 
         if (runtime.appTrafficRows.isEmpty()) {
             item {
-                FrostedCard(radius = 20.dp, contentPadding = PaddingValues(18.dp)) {
+                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(16.dp)) {
                     Text(
-                        text = "Подключите VPN и откройте любое приложение — здесь появится живой учёт трафика по процессам.",
+                        text = "Подключите Relay и откройте любое приложение — здесь появится живой учёт трафика по процессам.",
                         fontFamily = GolosFamily,
                         fontSize = 13.sp,
                         color = colors.textMuted,
@@ -283,7 +287,7 @@ private fun SplitTunnelingSection(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
+            FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
                 SectionLabel("Режим Split-Tunneling")
                 Spacer(Modifier.height(8.dp))
                 Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -297,8 +301,8 @@ private fun SplitTunnelingSection(
                 Text(
                     text = when (stored.settings.splitTunnelMode) {
                         SplitTunnelMode.DISABLED -> "Весь трафик всех приложений проходит через ${AppBrand.NAME}."
-                        SplitTunnelMode.ALLOW_LIST -> "Только выбранные приложения используют VPN. Остальные идут напрямую."
-                        SplitTunnelMode.DISALLOW_LIST -> "Выбранные приложения (например, банки или игры) идут в обход VPN напрямую."
+                        SplitTunnelMode.ALLOW_LIST -> "Только выбранные приложения используют Relay. Остальные идут напрямую."
+                        SplitTunnelMode.DISALLOW_LIST -> "Выбранные приложения (например, банки или игры) идут в обход Relay напрямую."
                     },
                     fontFamily = GolosFamily,
                     fontSize = 12.sp,
@@ -327,7 +331,7 @@ private fun SplitTunnelingSection(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = colors.input,
                         unfocusedContainerColor = colors.input,
@@ -363,7 +367,7 @@ private fun RateCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    FrostedCard(modifier = modifier, radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
+    FrostedCard(modifier = modifier, radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
             SectionLabel(label)
@@ -377,6 +381,7 @@ private fun RateCard(
             color = tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            style = TextStyle(fontFeatureSettings = "tnum"),
         )
         Spacer(Modifier.height(10.dp))
         LinearProgressIndicator(
@@ -395,7 +400,7 @@ private fun RateCard(
 private fun AppTrafficItemRow(row: AppTrafficRow, maxBytes: Long) {
     val colors = LocalRelayColors.current
     val total = row.downBytes + row.upBytes
-    FrostedNested(radius = 14.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+    FrostedNested(radius = 8.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -417,6 +422,7 @@ private fun AppTrafficItemRow(row: AppTrafficRow, maxBytes: Long) {
                     fontFamily = MonoFamily,
                     fontSize = 10.sp,
                     color = colors.textMuted,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
             Text(
@@ -425,6 +431,7 @@ private fun AppTrafficItemRow(row: AppTrafficRow, maxBytes: Long) {
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.5.sp,
                 color = colors.text2,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -449,7 +456,7 @@ private fun SplitAppRow(
 ) {
     val colors = LocalRelayColors.current
     FrostedNested(
-        radius = 14.dp,
+        radius = 8.dp,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
         selected = checked && enabled,
         onClick = if (enabled) onToggle else null,

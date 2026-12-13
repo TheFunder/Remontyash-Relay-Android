@@ -132,4 +132,20 @@ class SubscriptionParserTest {
         val nodes = SubscriptionParser.parsePayload(yaml, "Deep")
         assertEquals(1, nodes.size)
     }
+
+    @Test
+    fun scopesAndDeduplicatesNodeIdsAcrossSubscriptions() {
+        val raw = "vless://11111111-2222-3333-4444-555555555555@bkk.ex.com:443#Таиланд%20Бангкок"
+        val parsed = SubscriptionParser.parsePayload(raw, "Tmp")
+        assertEquals(1, parsed.size)
+        assertEquals("TH", parsed[0].countryCode)
+
+        val scopedA = SubscriptionParser.scopeNodesToSubscription(parsed, "sub-a", "Group A")
+        val scopedB = SubscriptionParser.scopeNodesToSubscription(parsed, "sub-b", "Group B")
+        assertEquals(1, scopedA.size)
+        assertEquals(1, scopedB.size)
+        assertTrue(scopedA[0].id != scopedB[0].id)
+        assertEquals("Group A", scopedA[0].group)
+        assertEquals("Group B", scopedB[0].group)
+    }
 }

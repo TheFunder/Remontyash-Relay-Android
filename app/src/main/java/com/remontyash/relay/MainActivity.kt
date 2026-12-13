@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,18 +56,18 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.core.AppBrand
+import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.vpn.RelayVpnService
+import com.remontyash.relay.ui.components.ArchitecturalBackdrop
 import com.remontyash.relay.ui.components.FrostedBottomBar
-import com.remontyash.relay.ui.components.LivingBackdrop
 import com.remontyash.relay.ui.components.MinigameTab
 import com.remontyash.relay.ui.components.MinigamesModal
 import com.remontyash.relay.ui.components.NavBarItem
 import com.remontyash.relay.ui.components.OnboardingModal
 import com.remontyash.relay.ui.components.PulseDiagnosticModal
-import com.remontyash.relay.ui.components.SnowOverlay
 import com.remontyash.relay.ui.components.WhatsNewModal
-import com.remontyash.relay.ui.components.isVersionBefore300
+import com.remontyash.relay.ui.components.isVersionBefore310
 import com.remontyash.relay.ui.screens.HomeScreen
 import com.remontyash.relay.ui.screens.ServersScreen
 import com.remontyash.relay.ui.screens.SettingsScreen
@@ -100,7 +98,6 @@ class MainActivity : ComponentActivity() {
             val geoStatus by viewModel.geoStatus.collectAsStateWithLifecycle()
             val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
             val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
-            val snowResetToken by viewModel.snowResetToken.collectAsStateWithLifecycle()
             val pendingVpnPerm by viewModel.pendingVpnPermission.collectAsStateWithLifecycle()
             val stateLoaded by viewModel.stateLoaded.collectAsStateWithLifecycle()
             val pulseState by viewModel.pulseState.collectAsStateWithLifecycle()
@@ -146,8 +143,6 @@ class MainActivity : ComponentActivity() {
 
             RemontyashTheme(
                 darkTheme = stored.settings.darkMode,
-                graphicsQuality = stored.settings.graphicsQuality,
-                rgbAccentEnabled = stored.settings.rgbAccentEnabled,
             ) {
                 var currentTab by rememberSaveable { mutableStateOf("home") }
                 var trafficInitialSubTab by remember { mutableIntStateOf(0) }
@@ -166,18 +161,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Background Layer 0: GPU fBm Mesh Gradient + Physical Snow & Drifts
-                    LivingBackdrop(
+                    ArchitecturalBackdrop(
                         dark = stored.settings.darkMode,
-                        preset = stored.settings.backdropPreset,
-                        intensity = stored.settings.backdropIntensity,
-                        animated = stored.settings.backdropAnimated,
-                        connection = rootConnection,
-                    )
-                    SnowOverlay(
-                        enabled = stored.settings.snowEnabled,
-                        dark = stored.settings.darkMode,
-                        resetToken = snowResetToken,
+                        connected = rootConnection == ConnectionState.Connected,
                     )
 
                     // Foreground Layer 1: Frosted Glass Pages with 120Hz Spring Transitions
@@ -221,6 +207,10 @@ class MainActivity : ComponentActivity() {
                                     trafficInitialSubTab = 0
                                     currentTab = "traffic"
                                 },
+                                onOpenSplitTunneling = {
+                                    trafficInitialSubTab = 1
+                                    currentTab = "traffic"
+                                },
                                 onOpenSettings = { currentTab = "settings" },
                                 onOpenMinigames = { showMinigames = true },
                                 onOpenPulse = { showPulse = true },
@@ -256,13 +246,6 @@ class MainActivity : ComponentActivity() {
                                 coreVersion = viewModel.coreVersion,
                                 logsFlow = viewModel.logs,
                                 onSetDarkMode = { viewModel.setDarkMode(it) },
-                                onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
-                                onSetBackdropIntensity = { viewModel.setBackdropIntensity(it) },
-                                onSetBackdropAnimated = { viewModel.setBackdropAnimated(it) },
-                                onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
-                                onSetRgbAccent = { viewModel.setRgbAccentEnabled(it) },
-                                onSetSnowEnabled = { viewModel.setSnowEnabled(it) },
-                                onClearSnow = { viewModel.clearSnowDrifts() },
                                 onSetAutoConnect = { viewModel.setAutoConnect(it) },
                                 onSetAutoFailover = { viewModel.setAutoPingFailover(it) },
                                 onSetRoutingMode = { viewModel.setRoutingMode(it) },
@@ -317,14 +300,13 @@ class MainActivity : ComponentActivity() {
 
                 val showOnboarding = stateLoaded && stored.settings.lastSeenVersion == null && !onboardingDismissed
                 val showWhatsNew = stateLoaded && !showOnboarding &&
-                    isVersionBefore300(stored.settings.lastSeenVersion) &&
+                    isVersionBefore310(stored.settings.lastSeenVersion) &&
                     !whatsNewDismissed
 
                 if (showOnboarding) {
                     OnboardingModal(
                         settings = stored.settings,
-                        onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
-                        onSetRgbAccent = { viewModel.setRgbAccentEnabled(it) },
+                        onSetDarkMode = { viewModel.setDarkMode(it) },
                         onImportUriOrSub = { viewModel.importTextOrUrl(it) },
                         onFinish = {
                             onboardingDismissed = true
@@ -393,9 +375,9 @@ private fun BannerToast(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(colors.modal)
-            .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
             .clickable(onClick = onDismiss)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

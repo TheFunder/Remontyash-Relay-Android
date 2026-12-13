@@ -15,10 +15,8 @@ import com.remontyash.relay.core.PulseStage
 import com.remontyash.relay.core.PulseState
 import com.remontyash.relay.core.SubscriptionParser
 import com.remontyash.relay.data.AppSettings
-import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.GeoDatabaseStatus
-import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.InstalledAppInfo
 import com.remontyash.relay.data.MinigameRecords
 import com.remontyash.relay.data.RoutingMode
@@ -91,9 +89,6 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
 
-    private val _snowResetToken = MutableStateFlow(0)
-    val snowResetToken: StateFlow<Int> = _snowResetToken.asStateFlow()
-
     private val _pendingVpnPermission = MutableStateFlow<Intent?>(null)
     val pendingVpnPermission: StateFlow<Intent?> = _pendingVpnPermission.asStateFlow()
 
@@ -120,10 +115,6 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBanner() {
         _bannerMessage.value = null
-    }
-
-    fun clearSnowDrifts() {
-        _snowResetToken.value += 1
     }
 
     fun loadInstalledApps() {
@@ -187,25 +178,12 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDarkMode(dark: Boolean) = updateSettings { it.copy(darkMode = dark) }
-    fun setBackdropPreset(preset: BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
-    fun setBackdropIntensity(intensity: Int) =
-        updateSettings(debounced = true) { it.copy(backdropIntensity = intensity.coerceIn(0, 100)) }
-    fun setBackdropAnimated(animated: Boolean) = updateSettings { it.copy(backdropAnimated = animated) }
-    fun setGraphicsQuality(quality: GraphicsQuality) = updateSettings { it.copy(graphicsQuality = quality) }
-    fun setRgbAccentEnabled(enabled: Boolean) = updateSettings { it.copy(rgbAccentEnabled = enabled) }
     fun markVersionSeen(version: String) = updateSettings { it.copy(lastSeenVersion = version) }
-    fun setShowMascot(show: Boolean) = updateSettings { it.copy(showMascot = show) }
-    fun setSnowEnabled(enabled: Boolean) = updateSettings { it.copy(snowEnabled = enabled) }
     fun setAutoConnect(enabled: Boolean) = updateSettings { it.copy(autoConnectOnLaunch = enabled) }
     fun setAutoPingFailover(enabled: Boolean) = updateSettings { it.copy(autoPingFailover = enabled) }
     fun setIpv6Enabled(enabled: Boolean) = updateSettings { it.copy(ipv6Enabled = enabled) }
     fun setBypassLan(enabled: Boolean) = updateSettings { it.copy(bypassLan = enabled) }
     fun setTunStack(stack: TunStackMode) = updateSettings { it.copy(tunStack = stack) }
-
-    fun setTunMode(enabled: Boolean) {
-        updateSettings { it.copy(tunEnabled = enabled) }
-        if (isTunnelActive()) restartConnection()
-    }
 
     fun setRoutingMode(mode: RoutingMode) {
         updateSettings { it.copy(routingMode = mode) }
@@ -313,12 +291,16 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         expireTs = res.expireTs,
                         webPageUrl = res.webPageUrl,
                     )
-                    val newNodes = res.nodes.map { it.copy(subId = subId, group = updatedSub.name) }
+                    val newNodes = SubscriptionParser.scopeNodesToSubscription(
+                        nodes = res.nodes,
+                        subId = subId,
+                        groupName = updatedSub.name,
+                    )
                     updateState { st ->
                         val preservedDelayById = st.nodes.associate { it.id to it.delayMs }
                         val mergedSubNodes = newNodes.map { it.copy(delayMs = preservedDelayById[it.id]) }
                         val otherNodes = st.nodes.filterNot { it.subId == subId }
-                        val combined = otherNodes + mergedSubNodes
+                        val combined = (otherNodes + mergedSubNodes).distinctBy { it.id }
                         val nextSelected = st.settings.selectedServerId
                             ?.takeIf { sel -> combined.any { it.id == sel } }
                             ?: combined.firstOrNull()?.id
@@ -370,12 +352,16 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                             expireTs = fetched.expireTs,
                             webPageUrl = fetched.webPageUrl,
                         )
-                        val newNodes = fetched.nodes.map { it.copy(subId = sub.id, group = updatedSub.name) }
+                        val newNodes = SubscriptionParser.scopeNodesToSubscription(
+                            nodes = fetched.nodes,
+                            subId = sub.id,
+                            groupName = updatedSub.name,
+                        )
                         updateState { st ->
                             val delays = st.nodes.associate { it.id to it.delayMs }
                             val merged = newNodes.map { it.copy(delayMs = delays[it.id]) }
                             val others = st.nodes.filterNot { it.subId == sub.id }
-                            val combined = others + merged
+                            val combined = (others + merged).distinctBy { it.id }
                             val nextSelected = st.settings.selectedServerId
                                 ?.takeIf { sel -> combined.any { it.id == sel } }
                                 ?: combined.firstOrNull()?.id

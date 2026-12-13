@@ -1,8 +1,6 @@
 package com.remontyash.relay.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +28,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,10 +48,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.BuildConfig
-import com.remontyash.relay.data.BackdropPreset
+import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.GeoDatabaseStatus
-import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.LogEntry
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.StoredRelayState
@@ -80,13 +76,6 @@ fun SettingsScreen(
     coreVersion: String,
     logsFlow: StateFlow<List<LogEntry>>,
     onSetDarkMode: (Boolean) -> Unit,
-    onSetBackdropPreset: (BackdropPreset) -> Unit,
-    onSetBackdropIntensity: (Int) -> Unit,
-    onSetBackdropAnimated: (Boolean) -> Unit,
-    onSetGraphicsQuality: (GraphicsQuality) -> Unit,
-    onSetRgbAccent: (Boolean) -> Unit,
-    onSetSnowEnabled: (Boolean) -> Unit,
-    onClearSnow: () -> Unit,
     onSetAutoConnect: (Boolean) -> Unit,
     onSetAutoFailover: (Boolean) -> Unit,
     onSetRoutingMode: (RoutingMode) -> Unit,
@@ -109,14 +98,14 @@ fun SettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 12.dp, bottom = 108.dp),
+            .padding(top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = "Настройки",
             fontFamily = UnboundedFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 20.sp,
+            fontSize = 19.sp,
             color = colors.text1,
         )
 
@@ -130,8 +119,8 @@ fun SettingsScreen(
 
         when (section) {
             0 -> {
-                FrostedCard(radius = 22.dp, contentPadding = PaddingValues(16.dp)) {
-                    SectionLabel("Оформление и живой fBm-фон")
+                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
+                    SectionLabel("Оформление")
                     Spacer(Modifier.height(10.dp))
 
                     SettingRow(title = "Тема интерфейса") {
@@ -141,74 +130,11 @@ fun SettingsScreen(
                             onSelect = onSetDarkMode,
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-
-                    SectionLabel("Пресет градиента")
-                    Spacer(Modifier.height(6.dp))
-                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        FrostedPillSwitch(
-                            options = BackdropPreset.entries.map { it to it.label },
-                            selected = s.backdropPreset,
-                            onSelect = onSetBackdropPreset,
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Интенсивность волн фона", fontFamily = GolosFamily, fontSize = 13.5.sp, color = colors.text1)
-                        Text("${s.backdropIntensity}%", fontFamily = MonoFamily, fontSize = 12.sp, color = colors.text2)
-                    }
-                    Slider(
-                        value = s.backdropIntensity.toFloat(),
-                        onValueChange = { onSetBackdropIntensity(it.toInt()) },
-                        valueRange = 0f..100f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accent,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.item,
-                        ),
-                    )
-
-                    SettingToggleRow("Живая анимация волн фона", checked = s.backdropAnimated, onCheckedChange = onSetBackdropAnimated)
-                    Spacer(Modifier.height(8.dp))
-                    SettingToggleRow(
-                        title = "Тонкая RGB-обводка (1px)",
-                        subtitle = "Циан-фиолетовый акцент на 4 главных элементах",
-                        checked = s.rgbAccentEnabled,
-                        onCheckedChange = onSetRgbAccent,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SectionLabel("Качество графики и GPU")
-                    Spacer(Modifier.height(6.dp))
-                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        FrostedPillSwitch(
-                            options = GraphicsQuality.entries.map { it to it.label },
-                            selected = s.graphicsQuality,
-                            onSelect = onSetGraphicsQuality,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    SettingToggleRow("Зимний снегопад и сугробы", checked = s.snowEnabled, onCheckedChange = onSetSnowEnabled)
-
-                    if (s.snowEnabled) {
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = onClearSnow,
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Смести сугробы", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
                 }
             }
 
             1 -> {
-                FrostedCard(radius = 22.dp, contentPadding = PaddingValues(16.dp)) {
+                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Маршрутизация и туннель")
                     Spacer(Modifier.height(10.dp))
 
@@ -259,6 +185,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = onOpenSplitTunneling,
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -272,12 +199,12 @@ fun SettingsScreen(
             }
 
             2 -> {
-                FrostedCard(radius = 22.dp, contentPadding = PaddingValues(16.dp)) {
-                    SectionLabel("Ядро Citrus / Mihomo и Geo-базы")
+                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
+                    SectionLabel("Ядро Citrus и Geo-базы")
                     Spacer(Modifier.height(10.dp))
 
-                    FrostedNested(radius = 14.dp, contentPadding = PaddingValues(12.dp)) {
-                        InfoLine("Версия ASTAT (${com.remontyash.relay.core.AppBrand.ELEMENT_SYMBOL})", "v${BuildConfig.VERSION_NAME}")
+                    FrostedNested(radius = 8.dp, contentPadding = PaddingValues(12.dp)) {
+                        InfoLine("Версия ASTAT (${AppBrand.ELEMENT_SYMBOL})", "v${BuildConfig.VERSION_NAME}")
                         Spacer(Modifier.height(6.dp))
                         InfoLine("Сборка ядра", coreVersion.ifBlank { "Citrus" })
                         Spacer(Modifier.height(6.dp))
@@ -299,6 +226,7 @@ fun SettingsScreen(
                     Button(
                         onClick = onUpdateGeo,
                         enabled = !updatingGeo,
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -317,6 +245,7 @@ fun SettingsScreen(
 
                     Button(
                         onClick = onOpenPulse,
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -327,10 +256,16 @@ fun SettingsScreen(
 
                     Button(
                         onClick = { showLogsModal = true },
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Открыть логи ядра (${logs.size})", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Открыть логи ядра (${logs.size})",
+                            fontFamily = GolosFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
                     }
                 }
             }
@@ -360,7 +295,7 @@ private fun SettingRow(
         Text(
             text = title,
             fontFamily = GolosFamily,
-            fontSize = 13.5.sp,
+            fontSize = 13.sp,
             color = colors.text1,
             modifier = Modifier.weight(1f),
         )
@@ -377,7 +312,7 @@ private fun SettingToggleRow(
 ) {
     val colors = LocalRelayColors.current
     FrostedNested(
-        radius = 14.dp,
+        radius = 8.dp,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         onClick = { onCheckedChange(!checked) },
     ) {
@@ -391,7 +326,7 @@ private fun SettingToggleRow(
                     text = title,
                     fontFamily = GolosFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
                     color = colors.text1,
                 )
                 if (!subtitle.isNullOrBlank()) {
@@ -424,6 +359,7 @@ private fun InfoLine(label: String, value: String) {
             color = colors.text1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            style = TextStyle(fontFeatureSettings = "tnum"),
         )
     }
 }
@@ -442,7 +378,7 @@ private fun LogsModal(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
+                .background(Color.Black.copy(alpha = 0.72f))
                 .padding(14.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -450,8 +386,8 @@ private fun LogsModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(520.dp),
-                radius = 24.dp,
-                contentPadding = PaddingValues(16.dp),
+                radius = 12.dp,
+                contentPadding = PaddingValues(14.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -486,12 +422,18 @@ private fun LogsModal(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(colors.item)
                                 .padding(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(entry.timestamp, fontFamily = MonoFamily, fontSize = 10.sp, color = colors.textMuted)
+                            Text(
+                                text = entry.timestamp,
+                                fontFamily = MonoFamily,
+                                fontSize = 10.sp,
+                                color = colors.textMuted,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
                             FrostedChip(text = entry.level, accented = entry.level == "INFO")
                             Text(
                                 text = entry.message,

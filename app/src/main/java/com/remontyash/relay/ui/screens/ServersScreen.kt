@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -157,11 +158,12 @@ fun ServersScreen(
                         softWrap = false,
                     )
                     Text(
-                        text = "Узлов: ${stored.nodes.size} • Подписок: ${stored.subscriptions.size}",
+                        text = "Узлов: ${stored.nodes.size} · Подписок: ${stored.subscriptions.size}",
                         fontFamily = MonoFamily,
                         fontSize = 11.sp,
                         color = colors.textMuted,
                         maxLines = 1,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
                 Row(
@@ -195,7 +197,7 @@ fun ServersScreen(
 
         if (stored.subscriptions.isNotEmpty()) {
             item {
-                FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Подписки")
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,7 +215,7 @@ fun ServersScreen(
         }
 
         item {
-            FrostedCard(radius = 20.dp, contentPadding = PaddingValues(14.dp)) {
+            FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -236,7 +238,7 @@ fun ServersScreen(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = colors.input,
                         unfocusedContainerColor = colors.input,
@@ -263,7 +265,7 @@ fun ServersScreen(
 
         if (filtered.isEmpty()) {
             item {
-                FrostedCard(radius = 20.dp, contentPadding = PaddingValues(24.dp)) {
+                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(20.dp)) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -343,7 +345,7 @@ private fun SubscriptionItemRow(
     onDelete: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
-    FrostedNested(radius = 14.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+    FrostedNested(radius = 8.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -376,6 +378,7 @@ private fun SubscriptionItemRow(
                     color = if (sub.lastError != null) colors.danger else colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
                 if (sub.usedBytes != null && sub.totalBytes != null && sub.totalBytes > 0L) {
                     Spacer(Modifier.height(5.dp))
@@ -414,7 +417,7 @@ private fun ServerNodeRow(
 ) {
     val colors = LocalRelayColors.current
     FrostedNested(
-        radius = 16.dp,
+        radius = 8.dp,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         selected = selected,
         onClick = onClick,
@@ -454,6 +457,7 @@ private fun ServerNodeRow(
                         color = colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }
@@ -461,7 +465,7 @@ private fun ServerNodeRow(
             val delayMs = node.delayMs
             val delayColor = when {
                 delayMs == null -> colors.textMuted
-                delayMs < 130 -> colors.accent
+                delayMs < 130 -> colors.pingOk
                 delayMs < 260 -> colors.warn
                 else -> colors.danger
             }
@@ -475,6 +479,7 @@ private fun ServerNodeRow(
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.5.sp,
                 color = delayColor,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
 
             IconButton(onClick = onToggleFav, modifier = Modifier.size(30.dp)) {
@@ -508,9 +513,9 @@ private fun SmallGlassAction(
     val colors = LocalRelayColors.current
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(colors.control)
-            .border(1.dp, colors.glassBorder, RoundedCornerShape(999.dp))
+            .border(1.dp, colors.glassBorder, RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -534,7 +539,7 @@ private fun SmallAccentAction(
     val colors = LocalRelayColors.current
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(colors.accent)
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 7.dp),
@@ -570,7 +575,7 @@ private fun AddImportDialog(
                 .padding(18.dp),
             contentAlignment = Alignment.Center,
         ) {
-            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+            FrostedCard(radius = 12.dp, contentPadding = PaddingValues(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -612,7 +617,7 @@ private fun AddImportDialog(
                         onValueChange = { subName = it },
                         singleLine = true,
                         label = { Text("Название (необязательно)", fontFamily = GolosFamily, fontSize = 12.sp) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         colors = tfColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -623,7 +628,7 @@ private fun AddImportDialog(
                         singleLine = true,
                         label = { Text("Ссылка подписки (https://...)", fontFamily = GolosFamily, fontSize = 12.sp) },
                         leadingIcon = { Icon(Icons.Default.Link, contentDescription = null, tint = colors.textMuted) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         colors = tfColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -634,7 +639,7 @@ private fun AddImportDialog(
                         minLines = 4,
                         maxLines = 8,
                         label = { Text("vless://, hy2://, trojan://, ss://, tuic://, wg://, YAML, JSON", fontFamily = GolosFamily, fontSize = 11.5.sp) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         colors = tfColors,
                         modifier = Modifier.fillMaxWidth(),
                     )

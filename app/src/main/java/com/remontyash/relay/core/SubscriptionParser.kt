@@ -1163,6 +1163,23 @@ object SubscriptionParser {
         return "%s-%016x".format(Locale.US, prefix, hash)
     }
 
+    /** Scopes node IDs per subscription so identical servers across subscriptions never collide. */
+    fun scopeNodesToSubscription(
+        nodes: List<ServerNode>,
+        subId: String,
+        groupName: String,
+    ): List<ServerNode> {
+        val seen = HashSet<String>(nodes.size)
+        return nodes.mapNotNull { node ->
+            val scopedId = stableId("node-$subId", node.id)
+            if (seen.add(scopedId)) {
+                node.copy(id = scopedId, subId = subId, group = groupName)
+            } else {
+                null
+            }
+        }
+    }
+
     fun nowLabel(): String = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())
 
     fun detectCountryCode(name: String): String? {

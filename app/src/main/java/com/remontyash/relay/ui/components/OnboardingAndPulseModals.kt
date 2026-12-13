@@ -58,7 +58,6 @@ import com.remontyash.relay.core.PulseSample
 import com.remontyash.relay.core.PulseStage
 import com.remontyash.relay.core.PulseState
 import com.remontyash.relay.data.AppSettings
-import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
@@ -66,7 +65,7 @@ import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import java.util.Locale
 
-fun isVersionBefore300(version: String?): Boolean {
+fun isVersionBefore310(version: String?): Boolean {
     if (version == null) return false
     val parts = version.trim()
         .removePrefix("v")
@@ -75,14 +74,14 @@ fun isVersionBefore300(version: String?): Boolean {
         .split('.')
         .map { it.toIntOrNull() ?: 0 }
     val maj = parts.getOrElse(0) { 0 }
-    return maj < 3
+    val min = parts.getOrElse(1) { 0 }
+    return maj < 3 || (maj == 3 && min < 1)
 }
 
 @Composable
 fun OnboardingModal(
     settings: AppSettings,
-    onSetGraphicsQuality: (GraphicsQuality) -> Unit,
-    onSetRgbAccent: (Boolean) -> Unit,
+    onSetDarkMode: (Boolean) -> Unit,
     onImportUriOrSub: (String) -> Unit,
     onFinish: () -> Unit,
     onLaunchPulse: () -> Unit,
@@ -104,9 +103,8 @@ fun OnboardingModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 22.dp,
-                rgbAccent = true,
-                contentPadding = PaddingValues(20.dp),
+                radius = 12.dp,
+                contentPadding = PaddingValues(18.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -139,65 +137,38 @@ fun OnboardingModal(
                 when (step) {
                     1 -> {
                         Text(
-                            text = "Добро пожаловать в ASTAT 3.0",
+                            text = "Добро пожаловать в ASTAT 3.1",
                             fontFamily = UnboundedFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 19.sp,
+                            fontSize = 18.sp,
                             color = colors.text1,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Сатинированный Frosted Glass интерфейс на ядре Citrus и движок диагностики ASTAT Pulse. Выберите профиль графики:",
+                            text = "Инженерный интерфейс на ядре Citrus без визуального шума и движок диагностики ASTAT Pulse. Выберите тему:",
                             fontFamily = GolosFamily,
                             fontSize = 13.sp,
                             color = colors.text2,
                         )
                         Spacer(Modifier.height(14.dp))
-                        SectionLabel("Режим рендера и GPU")
+                        SectionLabel("Тема оформления")
                         Spacer(Modifier.height(6.dp))
                         FrostedPillSwitch(
-                            options = GraphicsQuality.entries.map { it to it.label },
-                            selected = settings.graphicsQuality,
-                            onSelect = onSetGraphicsQuality,
+                            options = listOf(true to "Тёмная", false to "Светлая"),
+                            selected = settings.darkMode,
+                            onSelect = onSetDarkMode,
                         )
-                        Spacer(Modifier.height(12.dp))
-                        FrostedNested(
-                            radius = 14.dp,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            onClick = { onSetRgbAccent(!settings.rgbAccentEnabled) },
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Тонкая RGB-обводка (1px)",
-                                        fontFamily = GolosFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                        color = colors.text1,
-                                    )
-                                    Text(
-                                        text = "Циан-фиолетовый акцент на фокусных элементах",
-                                        fontFamily = GolosFamily,
-                                        fontSize = 11.sp,
-                                        color = colors.textMuted,
-                                    )
-                                }
-                                FrostedToggle(checked = settings.rgbAccentEnabled, onCheckedChange = onSetRgbAccent)
-                            }
-                        }
                         Spacer(Modifier.height(16.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            OutlinedButton(onClick = onFinish) {
+                            OutlinedButton(onClick = onFinish, shape = RoundedCornerShape(8.dp)) {
                                 Text("Пропустить", fontFamily = GolosFamily, color = colors.text2)
                             }
                             Button(
                                 onClick = { step = 2 },
+                                shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                             ) {
                                 Text("Далее", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
@@ -336,9 +307,9 @@ fun WhatsNewModal(
     val colors = LocalRelayColors.current
     val items = remember {
         listOf(
-            "Frosted Glass 3.0: матовый графит #11161D, сатиновое стекло и опциональная 1px RGB-обводка без потери FPS на Mali GPU.",
-            "ASTAT Pulse («До / После»): автодиагностика прямого канала и туннеля с оценкой по 10-балльной шкале и обезличенным отчётом.",
-            "Бесшовное обновление: ваш applicationId, подписки, серверы и настройки split-tunneling полностью сохранены.",
+            "Инженерный редизайн 3.1.0: монолитный графит #0B0E14, микро-сетка, геометрия 12dp/8dp и 0% нагрузки на GPU в покое.",
+            "Концентрический Ripple при подключении: 3 кольца (1.5dp, #22D3EE) и лёгкое дыхание кнопки при активном туннеле.",
+            "Дедупликация ID узлов между подписками, табличные цифры (tnum) и оптимизация парсинга без потери данных.",
         )
     }
 
@@ -353,24 +324,23 @@ fun WhatsNewModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 22.dp,
-                rgbAccent = true,
-                contentPadding = PaddingValues(20.dp),
+                radius = 12.dp,
+                contentPadding = PaddingValues(18.dp),
             ) {
-                FrostedChip(text = "ЧТО НОВОГО • V3.0.0", accented = true)
+                FrostedChip(text = "ЧТО НОВОГО · V3.1.0", accented = true)
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "ASTAT 3.0.0 • 85 At",
+                    text = "ASTAT 3.1.0 · 85 At",
                     fontFamily = UnboundedFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
+                    fontSize = 19.sp,
                     color = colors.text1,
                 )
                 Spacer(Modifier.height(10.dp))
                 items.forEach { line ->
                     FrostedNested(
-                        radius = 12.dp,
-                        contentPadding = PaddingValues(11.dp),
+                        radius = 8.dp,
+                        contentPadding = PaddingValues(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(line, fontFamily = GolosFamily, fontSize = 12.5.sp, color = colors.text1)
@@ -387,12 +357,14 @@ fun WhatsNewModal(
                             onClose()
                             onLaunchPulse()
                         },
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Открыть Pulse", fontFamily = GolosFamily, color = colors.accent, maxLines = 1)
                     }
                     Button(
                         onClick = onClose,
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -436,8 +408,7 @@ fun PulseDiagnosticModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 22.dp,
-                rgbAccent = true,
+                radius = 12.dp,
                 contentPadding = PaddingValues(16.dp),
                 modifier = Modifier.heightIn(max = 640.dp),
             ) {
@@ -566,12 +537,12 @@ fun PulseDiagnosticModal(
 
                     pulse.verdict?.let { v ->
                         val vColor = when {
-                            v.score >= 8.5 -> Color(0xFF34D399)
+                            v.score >= 8.5 -> colors.pingOk
                             v.score >= 6.8 -> colors.accent
                             v.score >= 4.5 -> colors.warn
                             else -> colors.danger
                         }
-                        FrostedNested(radius = 16.dp, contentPadding = PaddingValues(13.dp)) {
+                        FrostedNested(radius = 8.dp, contentPadding = PaddingValues(12.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -579,9 +550,9 @@ fun PulseDiagnosticModal(
                                 Box(
                                     modifier = Modifier
                                         .size(width = 68.dp, height = 58.dp)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(colors.item)
-                                        .border(1.dp, vColor.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+                                        .border(1.dp, vColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -662,7 +633,7 @@ fun PulseDiagnosticModal(
 @Composable
 private fun PulseSampleCard(title: String, sample: PulseSample?, emptyText: String) {
     val colors = LocalRelayColors.current
-    FrostedNested(radius = 15.dp, contentPadding = PaddingValues(12.dp)) {
+    FrostedNested(radius = 8.dp, contentPadding = PaddingValues(12.dp)) {
         if (sample == null) {
             SectionLabel(title)
             Spacer(Modifier.height(4.dp))
@@ -693,10 +664,10 @@ private fun PulseSampleCard(title: String, sample: PulseSample?, emptyText: Stri
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 sample.services.forEach { svc ->
-                    val okCol = if (svc.reachable) Color(0xFF34D399) else colors.danger
+                    val okCol = if (svc.reachable) colors.pingOk else colors.danger
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(6.dp))
                             .background(okCol.copy(alpha = 0.14f))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
@@ -719,7 +690,7 @@ private fun MetricMini(label: String, value: String, modifier: Modifier = Modifi
     val colors = LocalRelayColors.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(colors.item)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {

@@ -198,11 +198,15 @@ data class GeoDatabaseStatus(
 )
 
 object Formatters {
+    private val REGEX_REMONTYASH_VPN = Regex("remontyash\\s*vpn", RegexOption.IGNORE_CASE)
+    private val REGEX_REMONTYASH_RELAY = Regex("remontyash\\s*relay", RegexOption.IGNORE_CASE)
+    private val REGEX_REMONTYASH = Regex("remontyash", RegexOption.IGNORE_CASE)
+
     fun brandLabel(raw: String): String {
         return raw
-            .replace(Regex("remontyash\\s*vpn", RegexOption.IGNORE_CASE), "ASTAT Cloud")
-            .replace(Regex("remontyash\\s*relay", RegexOption.IGNORE_CASE), "ASTAT")
-            .replace(Regex("remontyash", RegexOption.IGNORE_CASE), "ASTAT")
+            .replace(REGEX_REMONTYASH_VPN, "ASTAT Cloud")
+            .replace(REGEX_REMONTYASH_RELAY, "ASTAT")
+            .replace(REGEX_REMONTYASH, "ASTAT")
     }
 
     fun cleanNodeName(name: String, countryCode: String?): String {
