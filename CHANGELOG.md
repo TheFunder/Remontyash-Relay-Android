@@ -1,5 +1,10 @@
 # Changelog — ASTAT Android
 
+## [3.0.2] — 2026-12-13 • Element 85 `[At]`
+
+### Обновление иконок приложения
+- Обновлены все ресурсы иконок `mipmap-*` (`ic_launcher`, `ic_launcher_round`) и адаптивная иконка (`mipmap-anydpi-v26` + `drawable-nodpi/ic_launcher_foreground.png` на фоне `#11161D`) с очищенной монограммой ASTAT (`#22D3EE`) и корректным отступом safe-zone.
+
 ## [3.0.1] — 2026-12-13 • Element 85 `[At]`
 
 ### Frosted Glass 3.0.1
