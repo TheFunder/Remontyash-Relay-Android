@@ -65,7 +65,7 @@ import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import java.util.Locale
 
-fun isVersionBefore310(version: String?): Boolean {
+fun isVersionBefore320(version: String?): Boolean {
     if (version == null) return false
     val parts = version.trim()
         .removePrefix("v")
@@ -75,7 +75,7 @@ fun isVersionBefore310(version: String?): Boolean {
         .map { it.toIntOrNull() ?: 0 }
     val maj = parts.getOrElse(0) { 0 }
     val min = parts.getOrElse(1) { 0 }
-    return maj < 3 || (maj == 3 && min < 1)
+    return maj < 3 || (maj == 3 && min < 2)
 }
 
 @Composable
@@ -112,7 +112,7 @@ fun OnboardingModal(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FrostedChip(text = "${AppBrand.NAME} • ${AppBrand.ELEMENT_SYMBOL}", accented = true)
+                        FrostedChip(text = AppBrand.NAME, accented = true)
                         Text(
                             text = "ШАГ $step ИЗ 3",
                             fontFamily = MonoFamily,
@@ -137,7 +137,7 @@ fun OnboardingModal(
                 when (step) {
                     1 -> {
                         Text(
-                            text = "Добро пожаловать в ASTAT 3.1",
+                            text = "Добро пожаловать в ASTAT 3.2",
                             fontFamily = UnboundedFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 18.sp,
@@ -145,7 +145,7 @@ fun OnboardingModal(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Инженерный интерфейс на ядре Citrus без визуального шума и движок диагностики ASTAT Pulse. Выберите тему:",
+                            text = "Оптический обсидиановый интерфейс с рельефными стеклянными гранями на ядре Citrus и движок диагностики ASTAT Pulse. Выберите тему:",
                             fontFamily = GolosFamily,
                             fontSize = 13.sp,
                             color = colors.text2,
@@ -307,9 +307,9 @@ fun WhatsNewModal(
     val colors = LocalRelayColors.current
     val items = remember {
         listOf(
-            "Инженерный редизайн 3.1.0: монолитный графит #0B0E14, микро-сетка, геометрия 12dp/8dp и 0% нагрузки на GPU в покое.",
-            "Концентрический Ripple при подключении: 3 кольца (1.5dp, #22D3EE) и лёгкое дыхание кнопки при активном туннеле.",
-            "Дедупликация ID узлов между подписками, табличные цифры (tnum) и оптимизация парсинга без потери данных.",
+            "Оптический обсидиан 3.2.0: изометрическая матрица стеклянных плиток с фасками, вертикальное рифлёное стекло, острая световая кромка карточек и кобальтовый направленный свет.",
+            "Физическая световая волна (Ripple) от кнопки подключения: расходится по всему фону сквозь полупрозрачные карточки и подсвечивает фаски плиток.",
+            "Живой график скорости канала и сбалансированный главный экран при чистом бренде ASTAT без лишнего шума.",
         )
     }
 
@@ -324,13 +324,13 @@ fun WhatsNewModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 12.dp,
+                radius = 14.dp,
                 contentPadding = PaddingValues(18.dp),
             ) {
-                FrostedChip(text = "ЧТО НОВОГО · V3.1.0", accented = true)
+                FrostedChip(text = "ЧТО НОВОГО · V3.2.0", accented = true)
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "ASTAT 3.1.0 · 85 At",
+                    text = "ASTAT 3.2.0",
                     fontFamily = UnboundedFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,

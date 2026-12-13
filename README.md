@@ -1,20 +1,19 @@
-# ASTAT `3.0.0` для Android • Element 85 `[At]`
+# ASTAT `3.2.0` для Android
 
 <p align="center">
-  <strong>Сатинированный Frosted Glass Relay-клиент для Android на ядре Citrus и Jetpack Compose (120 Гц)</strong>
+  <strong>Оптический обсидиановый Relay-клиент для Android на ядре Citrus и Jetpack Compose (AGSL / Canvas)</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.0.0-22D3EE?style=flat-square" alt="Version 3.0.0" />
-  <img src="https://img.shields.io/badge/Element-85%20At-A78BFA?style=flat-square" alt="85 At" />
+  <img src="https://img.shields.io/badge/Version-3.2.0-38BDF8?style=flat-square" alt="Version 3.2.0" />
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-34D399?style=flat-square" alt="Android 8.0+" />
-  <img src="https://img.shields.io/badge/Kotlin%20%2B%20Compose-AGSL%2060%2B%20FPS-7F52FF?style=flat-square" alt="Kotlin Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Kotlin%20%2B%20Compose-AGSL%20%2B%20Canvas-2563EB?style=flat-square" alt="Kotlin Jetpack Compose" />
   <img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License" />
 </p>
 
 ---
 
-**ASTAT (`85 At`) для Android** — мобильный клиент в едином сатинированном стиле с [десктопной версией ASTAT](https://github.com/TheFunder/Remontyash-Relay), построенный на нативном ядре **Citrus (`citrus-core` JNI + `sing-tun`)** и аппаратном интерфейсе **Jetpack Compose + AGSL**.
+**ASTAT для Android** — мобильный клиент в едином оптическом обсидиановом стиле с [десктопной версией ASTAT](https://github.com/TheFunder/Remontyash-Relay), построенный на нативном ядре **Citrus (`citrus-core` JNI + `sing-tun`)** и аппаратном интерфейсе **Jetpack Compose + AGSL**.
 
 > [!IMPORTANT]
 > Релиз `3.0.0` сохраняет `applicationId = "com.remontyash.relay"` и формат локального хранилища, поэтому ставится поверх предыдущих версий без удаления ключей, подписок и правил Split-Tunneling.

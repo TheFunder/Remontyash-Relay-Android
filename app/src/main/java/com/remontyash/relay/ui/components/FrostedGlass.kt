@@ -35,6 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -81,22 +84,64 @@ fun Modifier.bounceClickable(
         )
 }
 
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun FrostedCard(
     modifier: Modifier = Modifier,
-    radius: Dp = 12.dp,
-    rgbAccent: Boolean = false,
+    radius: Dp = 14.dp,
+    flutedRightAccent: Boolean = false,
+    bottomCobaltLight: Boolean = false,
+    connectedGlow: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRelayColors.current
     val shape = remember(radius) { RoundedCornerShape(radius) }
+    val rimBrush = remember(colors.specularTop, colors.glassBorder, colors.specularBottom, connectedGlow) {
+        Brush.linearGradient(
+            colors = listOf(
+                colors.specularTop,
+                colors.glassBorder,
+                if (connectedGlow) colors.accent.copy(alpha = 0.52f) else colors.specularBottom,
+            ),
+        )
+    }
     Box(
         modifier = modifier
             .clip(shape)
             .background(colors.card1)
-            .border(width = 1.dp, color = colors.glassBorder, shape = shape)
+            .drawBehind {
+                if (flutedRightAccent) {
+                    val fluteStart = size.width * 0.46f
+                    val fluteSpan = (size.width - fluteStart).coerceAtLeast(1f)
+                    val pitch = 12.dp.toPx()
+                    var x = fluteStart
+                    while (x < size.width) {
+                        val weight = ((x - fluteStart) / fluteSpan).coerceIn(0f, 1f)
+                        drawLine(
+                            color = colors.fluteHighlight.copy(alpha = (if (connectedGlow) 0.14f else 0.08f) * weight),
+                            start = Offset(x, 0f),
+                            end = Offset(x, size.height),
+                            strokeWidth = 1.4.dp.toPx(),
+                        )
+                        x += pitch
+                    }
+                }
+                if (bottomCobaltLight) {
+                    val glowH = (size.height * 0.34f).coerceAtLeast(48f)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                colors.cobalt.copy(alpha = if (connectedGlow) 0.24f else 0.13f),
+                                colors.accent.copy(alpha = if (connectedGlow) 0.32f else 0.16f),
+                            ),
+                            startY = size.height - glowH,
+                            endY = size.height,
+                        ),
+                    )
+                }
+            }
+            .border(width = 1.dp, brush = rimBrush, shape = shape)
             .padding(contentPadding),
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -106,7 +151,7 @@ fun FrostedCard(
 @Composable
 fun FrostedNested(
     modifier: Modifier = Modifier,
-    radius: Dp = 8.dp,
+    radius: Dp = 10.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -241,7 +286,6 @@ fun AstatHeaderTitle(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        FrostedChip(text = AppBrand.ELEMENT_SYMBOL)
     }
 }
 
@@ -294,13 +338,16 @@ fun FrostedBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val shape = remember { RoundedCornerShape(12.dp) }
+    val shape = remember { RoundedCornerShape(14.dp) }
+    val rimBrush = remember(colors.specularTop, colors.glassBorder) {
+        Brush.verticalGradient(listOf(colors.specularTop.copy(alpha = 0.45f), colors.glassBorder))
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.card1)
-            .border(BorderStroke(1.dp, colors.glassBorder), shape)
+            .border(BorderStroke(1.dp, rimBrush), shape)
             .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -51,6 +51,7 @@ import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.GeoDatabaseStatus
+import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.LogEntry
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.StoredRelayState
@@ -76,6 +77,7 @@ fun SettingsScreen(
     coreVersion: String,
     logsFlow: StateFlow<List<LogEntry>>,
     onSetDarkMode: (Boolean) -> Unit,
+    onSetGraphicsQuality: (GraphicsQuality) -> Unit,
     onSetAutoConnect: (Boolean) -> Unit,
     onSetAutoFailover: (Boolean) -> Unit,
     onSetRoutingMode: (RoutingMode) -> Unit,
@@ -119,7 +121,7 @@ fun SettingsScreen(
 
         when (section) {
             0 -> {
-                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 14.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Оформление")
                     Spacer(Modifier.height(10.dp))
 
@@ -130,11 +132,22 @@ fun SettingsScreen(
                             onSelect = onSetDarkMode,
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+
+                    SectionLabel("Графика фона")
+                    Spacer(Modifier.height(6.dp))
+                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        FrostedPillSwitch(
+                            options = GraphicsQuality.entries.map { it to it.label },
+                            selected = s.graphicsQuality,
+                            onSelect = onSetGraphicsQuality,
+                        )
+                    }
                 }
             }
 
             1 -> {
-                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 14.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Маршрутизация и туннель")
                     Spacer(Modifier.height(10.dp))
 
@@ -199,12 +212,12 @@ fun SettingsScreen(
             }
 
             2 -> {
-                FrostedCard(radius = 12.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 14.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Ядро Citrus и Geo-базы")
                     Spacer(Modifier.height(10.dp))
 
-                    FrostedNested(radius = 8.dp, contentPadding = PaddingValues(12.dp)) {
-                        InfoLine("Версия ASTAT (${AppBrand.ELEMENT_SYMBOL})", "v${BuildConfig.VERSION_NAME}")
+                    FrostedNested(radius = 10.dp, contentPadding = PaddingValues(12.dp)) {
+                        InfoLine("Версия ${AppBrand.NAME}", "v${BuildConfig.VERSION_NAME}")
                         Spacer(Modifier.height(6.dp))
                         InfoLine("Сборка ядра", coreVersion.ifBlank { "Citrus" })
                         Spacer(Modifier.height(6.dp))

@@ -17,6 +17,7 @@ import com.remontyash.relay.core.SubscriptionParser
 import com.remontyash.relay.data.AppSettings
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.GeoDatabaseStatus
+import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.InstalledAppInfo
 import com.remontyash.relay.data.MinigameRecords
 import com.remontyash.relay.data.RoutingMode
@@ -178,6 +179,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDarkMode(dark: Boolean) = updateSettings { it.copy(darkMode = dark) }
+    fun setGraphicsQuality(quality: GraphicsQuality) = updateSettings { it.copy(graphicsQuality = quality) }
     fun markVersionSeen(version: String) = updateSettings { it.copy(lastSeenVersion = version) }
     fun setAutoConnect(enabled: Boolean) = updateSettings { it.copy(autoConnectOnLaunch = enabled) }
     fun setAutoPingFailover(enabled: Boolean) = updateSettings { it.copy(autoPingFailover = enabled) }

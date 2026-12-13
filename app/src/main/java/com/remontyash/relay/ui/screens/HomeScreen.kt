@@ -64,8 +64,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +123,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenMinigames: () -> Unit,
     onOpenPulse: () -> Unit,
+    onPowerButtonPositioned: (Offset) -> Unit = {},
     lastPulseScore: Double? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -223,11 +230,14 @@ fun HomeScreen(
             }
         }
 
-        // Main Hero Connection Panel (12dp)
+        // Main Hero Connection Panel (14dp + Ref 2 Fluted Glass + Ref 3 Specular Bottom Cobalt Light)
         FrostedCard(
             modifier = Modifier.graphicsLayer(),
-            radius = 12.dp,
-            contentPadding = PaddingValues(14.dp),
+            radius = 14.dp,
+            flutedRightAccent = true,
+            bottomCobaltLight = true,
+            connectedGlow = isConnected,
+            contentPadding = PaddingValues(16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -354,7 +364,11 @@ fun HomeScreen(
                     else onConnectToggle()
                 }
                 Box(
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier
+                        .size(66.dp)
+                        .onGloballyPositioned { coords ->
+                            onPowerButtonPositioned(coords.boundsInRoot().center)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -390,7 +404,7 @@ fun HomeScreen(
 
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(60.dp)
                             .clip(CircleShape)
                             .background(btnBg)
                             .border(1.5.dp, btnBorder, CircleShape)
@@ -496,7 +510,7 @@ fun HomeScreen(
 
         // Compact Switch List with 1px Dividers
         FrostedCard(
-            radius = 12.dp,
+            radius = 14.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(
@@ -567,21 +581,21 @@ fun HomeScreen(
             }
         }
 
-        // Dense Bottom Telemetry Strip (Speed + Ping + Pulse)
+        // Dense Bottom Telemetry Strip (Speed + Sparkline + Ping + Pulse)
         FrostedCard(
-            radius = 12.dp,
+            radius = 14.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(92.dp),
+                    .height(126.dp),
             ) {
                 SpeedStripCell(
                     runtimeFlow = runtimeFlow,
                     onOpenTraffic = onOpenTraffic,
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.1f)
                         .padding(12.dp),
                 )
                 VerticalDivider(thickness = 1.dp, color = colors.glassBorder)
@@ -592,7 +606,7 @@ fun HomeScreen(
                     hasNodes = stored.nodes.isNotEmpty(),
                     onTestDelays = onTestDelays,
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.9f)
                         .padding(12.dp),
                 )
             }
@@ -709,6 +723,14 @@ private fun SpeedStripCell(
         animationSpec = tween(250),
         label = "home_up",
     )
+    val history = remember { ArrayDeque<Float>(24).apply { repeat(24) { add(0f) } } }
+    LaunchedEffect(statsSlice.first) {
+        if (history.size >= 24) history.removeFirst()
+        history.addLast(statsSlice.first.toFloat())
+    }
+    val sparkPath = remember { Path() }
+    val fillPath = remember { Path() }
+
     Column(
         modifier = modifier.bounceClickable(scaleTarget = 0.98f, onClick = onOpenTraffic),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -727,7 +749,7 @@ private fun SpeedStripCell(
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Default.ArrowDownward,
@@ -765,6 +787,45 @@ private fun SpeedStripCell(
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
+        }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(colors.input),
+        ) {
+            val pts = history.toList()
+            val maxV = (pts.maxOrNull() ?: 0f).coerceAtLeast(64f * 1024f)
+            val stepX = size.width / (pts.size - 1).coerceAtLeast(1)
+            sparkPath.reset()
+            fillPath.reset()
+            pts.forEachIndexed { idx, v ->
+                val x = idx * stepX
+                val norm = kotlin.math.sqrt((v / maxV).coerceIn(0f, 1f))
+                val y = size.height - 3f - norm * (size.height - 7f)
+                if (idx == 0) {
+                    sparkPath.moveTo(x, y)
+                    fillPath.moveTo(x, size.height)
+                    fillPath.lineTo(x, y)
+                } else {
+                    sparkPath.lineTo(x, y)
+                    fillPath.lineTo(x, y)
+                }
+            }
+            fillPath.lineTo(size.width, size.height)
+            fillPath.close()
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(colors.accent.copy(alpha = 0.28f), Color.Transparent),
+                ),
+            )
+            drawPath(
+                path = sparkPath,
+                color = colors.accent,
+                style = Stroke(width = 1.6.dp.toPx()),
+            )
         }
     }
 }

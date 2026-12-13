@@ -4,7 +4,7 @@ import com.remontyash.relay.core.PulseEngine
 import com.remontyash.relay.core.PulseSample
 import com.remontyash.relay.core.ServiceCheck
 import com.remontyash.relay.data.RoutingMode
-import com.remontyash.relay.ui.components.isVersionBefore310
+import com.remontyash.relay.ui.components.isVersionBefore320
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,11 +98,12 @@ class PulseEngineTest {
     }
 
     @Test
-    fun detectsPre310VersionsCleanly() {
-        assertFalse(isVersionBefore310(null))
-        assertTrue(isVersionBefore310("2.1.2"))
-        assertTrue(isVersionBefore310("v2.0.3-alpha"))
-        assertTrue(isVersionBefore310("3.0.3"))
-        assertFalse(isVersionBefore310("v3.1.0"))
+    fun detectsPre320VersionsCleanly() {
+        assertFalse(isVersionBefore320(null))
+        assertTrue(isVersionBefore320("2.1.2"))
+        assertTrue(isVersionBefore320("v2.0.3-alpha"))
+        assertTrue(isVersionBefore320("3.0.3"))
+        assertTrue(isVersionBefore320("3.1.0"))
+        assertFalse(isVersionBefore320("v3.2.0"))
     }
 }

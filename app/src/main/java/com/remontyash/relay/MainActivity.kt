@@ -13,8 +13,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -59,15 +62,15 @@ import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.vpn.RelayVpnService
-import com.remontyash.relay.ui.components.ArchitecturalBackdrop
 import com.remontyash.relay.ui.components.FrostedBottomBar
 import com.remontyash.relay.ui.components.MinigameTab
 import com.remontyash.relay.ui.components.MinigamesModal
 import com.remontyash.relay.ui.components.NavBarItem
+import com.remontyash.relay.ui.components.ObsidianBackdrop
 import com.remontyash.relay.ui.components.OnboardingModal
 import com.remontyash.relay.ui.components.PulseDiagnosticModal
 import com.remontyash.relay.ui.components.WhatsNewModal
-import com.remontyash.relay.ui.components.isVersionBefore310
+import com.remontyash.relay.ui.components.isVersionBefore320
 import com.remontyash.relay.ui.screens.HomeScreen
 import com.remontyash.relay.ui.screens.ServersScreen
 import com.remontyash.relay.ui.screens.SettingsScreen
@@ -150,6 +153,24 @@ class MainActivity : ComponentActivity() {
                 var showPulse by remember { mutableStateOf(false) }
                 var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
                 var whatsNewDismissed by rememberSaveable { mutableStateOf(false) }
+                var powerButtonCenter by remember { mutableStateOf(Offset.Zero) }
+                val fullRipple = remember { Animatable(1f) }
+                val prevConnRef = remember { arrayOf<ConnectionState?>(null) }
+
+                LaunchedEffect(rootConnection) {
+                    val prev = prevConnRef[0]
+                    prevConnRef[0] = rootConnection
+                    if (rootConnection == ConnectionState.Connected && prev != null && prev != ConnectionState.Connected) {
+                        fullRipple.snapTo(0f)
+                        fullRipple.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = 2000,
+                                easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
+                            ),
+                        )
+                    }
+                }
 
                 val navItems = remember {
                     listOf(
@@ -161,9 +182,12 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    ArchitecturalBackdrop(
+                    ObsidianBackdrop(
                         dark = stored.settings.darkMode,
                         connected = rootConnection == ConnectionState.Connected,
+                        graphicsQuality = stored.settings.graphicsQuality,
+                        rippleProgress = fullRipple.value,
+                        rippleOrigin = powerButtonCenter,
                     )
 
                     // Foreground Layer 1: Frosted Glass Pages with 120Hz Spring Transitions
@@ -214,6 +238,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = { currentTab = "settings" },
                                 onOpenMinigames = { showMinigames = true },
                                 onOpenPulse = { showPulse = true },
+                                onPowerButtonPositioned = { powerButtonCenter = it },
                                 lastPulseScore = pulseState.verdict?.score,
                             )
                             "servers" -> ServersScreen(
@@ -246,6 +271,7 @@ class MainActivity : ComponentActivity() {
                                 coreVersion = viewModel.coreVersion,
                                 logsFlow = viewModel.logs,
                                 onSetDarkMode = { viewModel.setDarkMode(it) },
+                                onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
                                 onSetAutoConnect = { viewModel.setAutoConnect(it) },
                                 onSetAutoFailover = { viewModel.setAutoPingFailover(it) },
                                 onSetRoutingMode = { viewModel.setRoutingMode(it) },
@@ -300,7 +326,7 @@ class MainActivity : ComponentActivity() {
 
                 val showOnboarding = stateLoaded && stored.settings.lastSeenVersion == null && !onboardingDismissed
                 val showWhatsNew = stateLoaded && !showOnboarding &&
-                    isVersionBefore310(stored.settings.lastSeenVersion) &&
+                    isVersionBefore320(stored.settings.lastSeenVersion) &&
                     !whatsNewDismissed
 
                 if (showOnboarding) {
