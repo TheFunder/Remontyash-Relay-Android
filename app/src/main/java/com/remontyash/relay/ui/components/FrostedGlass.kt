@@ -30,18 +30,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,61 +98,114 @@ fun Modifier.bounceClickable(
         )
 }
 
+private fun DrawScope.drawOutsideSoftShadow(
+    radiusPx: Float,
+    shadowColor: Color,
+    shadowPath: Path,
+) {
+    shadowPath.reset()
+    shadowPath.addRoundRect(
+        RoundRect(
+            rect = Rect(Offset.Zero, size),
+            cornerRadius = CornerRadius(radiusPx, radiusPx),
+        ),
+    )
+    clipPath(shadowPath, clipOp = ClipOp.Difference) {
+        val spreads = floatArrayOf(1.5.dp.toPx(), 4.5.dp.toPx(), 9.dp.toPx())
+        val yOffsets = floatArrayOf(1.5.dp.toPx(), 3.dp.toPx(), 6.dp.toPx())
+        val alphas = floatArrayOf(0.45f, 0.28f, 0.14f)
+        for (i in spreads.indices) {
+            val s = spreads[i]
+            val dy = yOffsets[i]
+            val r = radiusPx + s
+            drawRoundRect(
+                color = shadowColor.copy(alpha = shadowColor.alpha * alphas[i]),
+                topLeft = Offset(-s, -s + dy),
+                size = Size(size.width + s * 2f, size.height + s * 2f),
+                cornerRadius = CornerRadius(r, r),
+            )
+        }
+    }
+}
+
 @Composable
 fun FrostedCard(
     modifier: Modifier = Modifier,
-    radius: Dp = 14.dp,
-    flutedRightAccent: Boolean = false,
-    bottomCobaltLight: Boolean = false,
+    radius: Dp = 18.dp,
     connectedGlow: Boolean = false,
+    isModal: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRelayColors.current
+    val backdrop = LocalGlassBackdropState.current
     val shape = remember(radius) { RoundedCornerShape(radius) }
-    val rimBrush = remember(colors.specularTop, colors.glassBorder, colors.specularBottom, connectedGlow) {
+    var posInRoot by remember { mutableStateOf(Offset.Zero) }
+    val shadowPath = remember { Path() }
+
+    val rimBrush = remember(
+        colors.specularTop,
+        colors.glassBorder,
+        colors.specularBottom,
+        colors.accent,
+        connectedGlow,
+    ) {
         Brush.linearGradient(
             colors = listOf(
                 colors.specularTop,
                 colors.glassBorder,
-                if (connectedGlow) colors.accent.copy(alpha = 0.52f) else colors.specularBottom,
+                if (connectedGlow) colors.accent.copy(alpha = 0.56f) else colors.specularBottom,
             ),
         )
     }
+
+    val veilBrush = remember(colors.glassTopVeil, colors.glassBottomVeil) {
+        Brush.verticalGradient(listOf(colors.glassTopVeil, colors.glassBottomVeil))
+    }
+
+    val fallbackBrush = remember(colors.modal, colors.card1, isModal) {
+        if (isModal) {
+            Brush.verticalGradient(listOf(colors.modal, colors.modal))
+        } else {
+            Brush.verticalGradient(listOf(colors.card1, colors.card1.copy(alpha = (colors.card1.alpha + 0.08f).coerceAtMost(0.95f))))
+        }
+    }
+
     Box(
         modifier = modifier
-            .clip(shape)
-            .background(colors.card1)
-            .drawBehind {
-                if (flutedRightAccent) {
-                    val fluteStart = size.width * 0.46f
-                    val fluteSpan = (size.width - fluteStart).coerceAtLeast(1f)
-                    val pitch = 12.dp.toPx()
-                    var x = fluteStart
-                    while (x < size.width) {
-                        val weight = ((x - fluteStart) / fluteSpan).coerceIn(0f, 1f)
-                        drawLine(
-                            color = colors.fluteHighlight.copy(alpha = (if (connectedGlow) 0.14f else 0.08f) * weight),
-                            start = Offset(x, 0f),
-                            end = Offset(x, size.height),
-                            strokeWidth = 1.4.dp.toPx(),
-                        )
-                        x += pitch
-                    }
+            .onGloballyPositioned { coords ->
+                if (!isModal) {
+                    posInRoot = coords.positionInRoot()
                 }
-                if (bottomCobaltLight) {
-                    val glowH = (size.height * 0.34f).coerceAtLeast(48f)
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                colors.cobalt.copy(alpha = if (connectedGlow) 0.24f else 0.13f),
-                                colors.accent.copy(alpha = if (connectedGlow) 0.32f else 0.16f),
-                            ),
-                            startY = size.height - glowH,
-                            endY = size.height,
-                        ),
-                    )
+            }
+            .drawBehind {
+                drawOutsideSoftShadow(
+                    radiusPx = radius.toPx(),
+                    shadowColor = colors.shadowOuter,
+                    shadowPath = shadowPath,
+                )
+            }
+            .clip(shape)
+            .drawBehind {
+                val canBlur = !isModal &&
+                    backdrop != null &&
+                    backdrop.blurEnabled &&
+                    backdrop.blurredLayer.size.width > 0 &&
+                    backdrop.blurredLayer.size.height > 0
+                if (canBlur && backdrop != null) {
+                    // Subscribe draw phase to backdrop clocks without recomposition
+                    @Suppress("UNUSED_VARIABLE")
+                    val clock = backdrop.animClock
+                    @Suppress("UNUSED_VARIABLE")
+                    val ripple = backdrop.rippleClock
+                    @Suppress("UNUSED_VARIABLE")
+                    val epoch = backdrop.themeEpoch
+                    translate(left = -posInRoot.x, top = -posInRoot.y) {
+                        drawLayer(backdrop.blurredLayer)
+                    }
+                    drawRect(brush = veilBrush)
+                } else {
+                    drawRect(brush = fallbackBrush)
                 }
             }
             .border(width = 1.dp, brush = rimBrush, shape = shape)
@@ -151,7 +218,7 @@ fun FrostedCard(
 @Composable
 fun FrostedNested(
     modifier: Modifier = Modifier,
-    radius: Dp = 10.dp,
+    radius: Dp = 12.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -160,7 +227,7 @@ fun FrostedNested(
     val colors = LocalRelayColors.current
     val shape = remember(radius) { RoundedCornerShape(radius) }
     val bgColor = if (selected) colors.rowSelected else colors.card2
-    val borderColor = if (selected) colors.accent.copy(alpha = 0.48f) else colors.glassBorder
+    val borderColor = if (selected) colors.accent.copy(alpha = 0.56f) else colors.glassBorder
 
     val clickableMod = if (onClick != null) {
         Modifier.bounceClickable(haptic = true, onClick = onClick)
@@ -189,12 +256,12 @@ fun FrostedChip(
     val colors = LocalRelayColors.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(7.dp),
         color = if (accented) colors.accentSoft else colors.chip,
         contentColor = if (accented) colors.accent else colors.chipFg,
         border = BorderStroke(
             1.dp,
-            if (accented) colors.accent.copy(alpha = 0.28f) else colors.glassBorder,
+            if (accented) colors.accent.copy(alpha = 0.34f) else colors.glassBorder,
         ),
     ) {
         Text(
@@ -338,15 +405,53 @@ fun FrostedBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val shape = remember { RoundedCornerShape(14.dp) }
-    val rimBrush = remember(colors.specularTop, colors.glassBorder) {
-        Brush.verticalGradient(listOf(colors.specularTop.copy(alpha = 0.45f), colors.glassBorder))
+    val backdrop = LocalGlassBackdropState.current
+    val radius = 20.dp
+    val shape = remember { RoundedCornerShape(radius) }
+    var posInRoot by remember { mutableStateOf(Offset.Zero) }
+    val shadowPath = remember { Path() }
+
+    val rimBrush = remember(colors.specularTop, colors.glassBorder, colors.specularBottom) {
+        Brush.linearGradient(
+            listOf(colors.specularTop, colors.glassBorder, colors.specularBottom),
+        )
     }
+    val veilBrush = remember(colors.glassTopVeil, colors.glassBottomVeil) {
+        Brush.verticalGradient(listOf(colors.glassTopVeil, colors.glassBottomVeil))
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { posInRoot = it.positionInRoot() }
+            .drawBehind {
+                drawOutsideSoftShadow(
+                    radiusPx = radius.toPx(),
+                    shadowColor = colors.shadowOuter,
+                    shadowPath = shadowPath,
+                )
+            }
             .clip(shape)
-            .background(colors.card1)
+            .drawBehind {
+                val canBlur = backdrop != null &&
+                    backdrop.blurEnabled &&
+                    backdrop.blurredLayer.size.width > 0 &&
+                    backdrop.blurredLayer.size.height > 0
+                if (canBlur && backdrop != null) {
+                    @Suppress("UNUSED_VARIABLE")
+                    val clock = backdrop.animClock
+                    @Suppress("UNUSED_VARIABLE")
+                    val ripple = backdrop.rippleClock
+                    @Suppress("UNUSED_VARIABLE")
+                    val epoch = backdrop.themeEpoch
+                    translate(left = -posInRoot.x, top = -posInRoot.y) {
+                        drawLayer(backdrop.blurredLayer)
+                    }
+                    drawRect(brush = veilBrush)
+                } else {
+                    drawRect(color = colors.card1)
+                }
+            }
             .border(BorderStroke(1.dp, rimBrush), shape)
             .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -354,7 +459,7 @@ fun FrostedBottomBar(
     ) {
         items.forEach { item ->
             val selected = item.id == selectedId
-            val tileShape = RoundedCornerShape(8.dp)
+            val tileShape = RoundedCornerShape(12.dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -363,7 +468,7 @@ fun FrostedBottomBar(
                         if (selected) {
                             Modifier
                                 .background(colors.accentSoft)
-                                .border(1.dp, colors.accent.copy(alpha = 0.34f), tileShape)
+                                .border(1.dp, colors.accent.copy(alpha = 0.42f), tileShape)
                         } else {
                             Modifier
                         }
@@ -403,8 +508,8 @@ fun <T> FrostedPillSwitch(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val outerShape = remember { RoundedCornerShape(8.dp) }
-    val innerShape = remember { RoundedCornerShape(6.dp) }
+    val outerShape = remember { RoundedCornerShape(10.dp) }
+    val innerShape = remember { RoundedCornerShape(8.dp) }
     Row(
         modifier = modifier
             .clip(outerShape)
@@ -421,7 +526,7 @@ fun <T> FrostedPillSwitch(
                     .then(
                         if (active) {
                             Modifier
-                                .background(colors.card2)
+                                .background(colors.control)
                                 .border(1.dp, colors.glassBorder, innerShape)
                         } else {
                             Modifier

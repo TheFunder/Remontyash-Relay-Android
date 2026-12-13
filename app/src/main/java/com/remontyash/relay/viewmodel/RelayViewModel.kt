@@ -179,6 +179,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDarkMode(dark: Boolean) = updateSettings { it.copy(darkMode = dark) }
+    fun setBackdropPreset(preset: com.remontyash.relay.data.BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
     fun setGraphicsQuality(quality: GraphicsQuality) = updateSettings { it.copy(graphicsQuality = quality) }
     fun markVersionSeen(version: String) = updateSettings { it.copy(lastSeenVersion = version) }
     fun setAutoConnect(enabled: Boolean) = updateSettings { it.copy(autoConnectOnLaunch = enabled) }

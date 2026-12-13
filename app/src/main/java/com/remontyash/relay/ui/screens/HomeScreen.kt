@@ -230,12 +230,10 @@ fun HomeScreen(
             }
         }
 
-        // Main Hero Connection Panel (14dp + Ref 2 Fluted Glass + Ref 3 Specular Bottom Cobalt Light)
+        // Main Hero Connection Panel
         FrostedCard(
             modifier = Modifier.graphicsLayer(),
-            radius = 14.dp,
-            flutedRightAccent = true,
-            bottomCobaltLight = true,
+            radius = 18.dp,
             connectedGlow = isConnected,
             contentPadding = PaddingValues(16.dp),
         ) {
@@ -510,7 +508,7 @@ fun HomeScreen(
 
         // Compact Switch List with 1px Dividers
         FrostedCard(
-            radius = 14.dp,
+            radius = 18.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(
@@ -548,7 +546,7 @@ fun HomeScreen(
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = colors.glassBorder)
+            HorizontalDivider(thickness = 1.dp, color = colors.divider)
 
             Row(
                 modifier = Modifier
@@ -583,7 +581,7 @@ fun HomeScreen(
 
         // Dense Bottom Telemetry Strip (Speed + Sparkline + Ping + Pulse)
         FrostedCard(
-            radius = 14.dp,
+            radius = 18.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
             Row(
@@ -598,7 +596,7 @@ fun HomeScreen(
                         .weight(1.1f)
                         .padding(12.dp),
                 )
-                VerticalDivider(thickness = 1.dp, color = colors.glassBorder)
+                VerticalDivider(thickness = 1.dp, color = colors.divider)
                 DelayStripCell(
                     runtimeFlow = runtimeFlow,
                     fallbackDelayMs = activeNode?.delayMs,
@@ -611,7 +609,7 @@ fun HomeScreen(
                 )
             }
 
-            HorizontalDivider(thickness = 1.dp, color = colors.glassBorder)
+            HorizontalDivider(thickness = 1.dp, color = colors.divider)
 
             Row(
                 modifier = Modifier

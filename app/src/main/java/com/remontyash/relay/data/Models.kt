@@ -33,13 +33,13 @@ enum class SplitTunnelMode(val label: String) {
 }
 
 enum class BackdropPreset(val id: String, val label: String) {
-    SPOTIFY_WRAPPED("wrapped", "Spotify Wrapped"),
-    GRAPHITE_CORE("graphite", "Graphite Core"),
-    KERNEL_MATRIX("matrix", "Kernel Matrix"),
-    BIOS_MIDNIGHT("bios", "BIOS Midnight"),
-    THERMAL_THROTTLING("thermal", "Thermal Throttling"),
-    CYBERDECK_CRT("cyberdeck", "Cyberdeck CRT"),
-    SILICON_FROST("silicon", "Silicon Frost"),
+    SPOTIFY_WRAPPED("wrapped", "Солнечный янтарь"),
+    SILICON_FROST("silicon", "Ледяной астат"),
+    BIOS_MIDNIGHT("bios", "Полночный сапфир"),
+    KERNEL_MATRIX("matrix", "Изумрудный нефрит"),
+    THERMAL_THROTTLING("thermal", "Гранат и медь"),
+    CYBERDECK_CRT("cyberdeck", "Аметист и роза"),
+    GRAPHITE_CORE("graphite", "Титан и жемчуг"),
 }
 
 enum class GraphicsQuality(val label: String) {

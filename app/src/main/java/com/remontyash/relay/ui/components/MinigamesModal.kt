@@ -128,7 +128,8 @@ fun MinigamesModal(
         ) {
             FrostedCard(
                 modifier = Modifier.fillMaxWidth(),
-                radius = 12.dp,
+                radius = 18.dp,
+                isModal = true,
                 contentPadding = PaddingValues(14.dp),
             ) {
                 Column(

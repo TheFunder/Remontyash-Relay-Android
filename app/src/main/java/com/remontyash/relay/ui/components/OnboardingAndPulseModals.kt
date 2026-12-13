@@ -3,6 +3,7 @@ package com.remontyash.relay.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -58,14 +60,16 @@ import com.remontyash.relay.core.PulseSample
 import com.remontyash.relay.core.PulseStage
 import com.remontyash.relay.core.PulseState
 import com.remontyash.relay.data.AppSettings
+import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
+import com.remontyash.relay.ui.theme.glassPaletteFor
 import java.util.Locale
 
-fun isVersionBefore320(version: String?): Boolean {
+fun isVersionBefore321(version: String?): Boolean {
     if (version == null) return false
     val parts = version.trim()
         .removePrefix("v")
@@ -75,13 +79,16 @@ fun isVersionBefore320(version: String?): Boolean {
         .map { it.toIntOrNull() ?: 0 }
     val maj = parts.getOrElse(0) { 0 }
     val min = parts.getOrElse(1) { 0 }
-    return maj < 3 || (maj == 3 && min < 2)
+    val patch = parts.getOrElse(2) { 0 }
+    return maj < 3 || (maj == 3 && (min < 2 || (min == 2 && patch < 1)))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingModal(
     settings: AppSettings,
     onSetDarkMode: (Boolean) -> Unit,
+    onSetBackdropPreset: (BackdropPreset) -> Unit,
     onImportUriOrSub: (String) -> Unit,
     onFinish: () -> Unit,
     onLaunchPulse: () -> Unit,
@@ -103,7 +110,8 @@ fun OnboardingModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 12.dp,
+                radius = 18.dp,
+                isModal = true,
                 contentPadding = PaddingValues(18.dp),
             ) {
                 Row(
@@ -137,7 +145,7 @@ fun OnboardingModal(
                 when (step) {
                     1 -> {
                         Text(
-                            text = "Добро пожаловать в ASTAT 3.2",
+                            text = "Добро пожаловать в ASTAT 3.2.1",
                             fontFamily = UnboundedFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 18.sp,
@@ -145,7 +153,7 @@ fun OnboardingModal(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Оптический обсидиановый интерфейс с рельефными стеклянными гранями на ядре Citrus и движок диагностики ASTAT Pulse. Выберите тему:",
+                            text = "Интерфейс матового стекла с рассеянным светом на ядре Citrus и движок диагностики ASTAT Pulse. Выберите тему и палитру:",
                             fontFamily = GolosFamily,
                             fontSize = 13.sp,
                             color = colors.text2,
@@ -158,6 +166,52 @@ fun OnboardingModal(
                             selected = settings.darkMode,
                             onSelect = onSetDarkMode,
                         )
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BackdropPreset.entries.forEach { preset ->
+                                val active = settings.backdropPreset == preset
+                                val pal = remember(preset, settings.darkMode) { glassPaletteFor(preset, settings.darkMode) }
+                                val chipShape = RoundedCornerShape(9.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(chipShape)
+                                        .background(if (active) colors.rowSelected else colors.card2)
+                                        .border(
+                                            BorderStroke(
+                                                1.dp,
+                                                if (active) colors.accent.copy(alpha = 0.65f) else colors.glassBorder,
+                                            ),
+                                            chipShape,
+                                        )
+                                        .bounceClickable(scaleTarget = 0.96f, haptic = true) {
+                                            onSetBackdropPreset(preset)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.linearGradient(listOf(pal.swatchStart, pal.swatchEnd)))
+                                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                    )
+                                    Text(
+                                        text = preset.label,
+                                        fontFamily = GolosFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (active) colors.text1 else colors.text2,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(16.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -307,9 +361,9 @@ fun WhatsNewModal(
     val colors = LocalRelayColors.current
     val items = remember {
         listOf(
-            "Оптический обсидиан 3.2.0: изометрическая матрица стеклянных плиток с фасками, вертикальное рифлёное стекло, острая световая кромка карточек и кобальтовый направленный свет.",
-            "Физическая световая волна (Ripple) от кнопки подключения: расходится по всему фону сквозь полупрозрачные карточки и подсвечивает фаски плиток.",
-            "Живой график скорости канала и сбалансированный главный экран при чистом бренде ASTAT без лишнего шума.",
+            "Полный редизайн гласморфизма 3.2.1: матовые карточки с реальным рассеянным размытием фона, тонкой световой кромкой и мягкой внешней тенью.",
+            "Плавающая объёмная фигура на AGSL и Compose Canvas без лишнего шума и полос — меняется под каждую из 7 тем и светлую/тёмную палитру в настройках.",
+            "Световая волна (Ripple) от кнопки подключения мягко проходит по фону и фигуре сквозь полупрозрачное стекло при чистом бренде ASTAT.",
         )
     }
 
@@ -324,13 +378,14 @@ fun WhatsNewModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 14.dp,
+                radius = 18.dp,
+                isModal = true,
                 contentPadding = PaddingValues(18.dp),
             ) {
-                FrostedChip(text = "ЧТО НОВОГО · V3.2.0", accented = true)
+                FrostedChip(text = "ЧТО НОВОГО · V3.2.1", accented = true)
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "ASTAT 3.2.0",
+                    text = "ASTAT 3.2.1",
                     fontFamily = UnboundedFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,
@@ -408,7 +463,8 @@ fun PulseDiagnosticModal(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                radius = 12.dp,
+                radius = 18.dp,
+                isModal = true,
                 contentPadding = PaddingValues(16.dp),
                 modifier = Modifier.heightIn(max = 640.dp),
             ) {

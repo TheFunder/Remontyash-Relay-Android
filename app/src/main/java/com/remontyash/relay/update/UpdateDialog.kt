@@ -42,7 +42,8 @@ fun UpdateDialog(state: UpdateState) {
     ) {
         FrostedCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            radius = 12.dp,
+            radius = 18.dp,
+            isModal = true,
             contentPadding = PaddingValues(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

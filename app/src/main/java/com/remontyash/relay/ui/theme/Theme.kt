@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.remontyash.relay.R
+import com.remontyash.relay.data.BackdropPreset
 
 val UnboundedFamily = FontFamily(
     Font(R.font.unbounded_semibold, FontWeight.SemiBold),
@@ -31,6 +32,109 @@ val MonoFamily = FontFamily(
     Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
 )
+
+@Immutable
+data class GlassBackdropPalette(
+    val bgBase: Color,
+    val orbCore: Color,
+    val orbMid: Color,
+    val orbCrown: Color,
+    val orbBloom: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val swatchStart: Color,
+    val swatchEnd: Color,
+    val shapeSeed: Float,
+)
+
+fun glassPaletteFor(preset: BackdropPreset, dark: Boolean): GlassBackdropPalette {
+    return when (preset) {
+        BackdropPreset.SPOTIFY_WRAPPED -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF0E0C12) else Color(0xFFC6C2CC),
+            orbCore = Color(0xFF240A12),
+            orbMid = Color(0xFFC63A2B),
+            orbCrown = Color(0xFFFF8A2B),
+            orbBloom = Color(0xFFFFBA78),
+            accent = if (dark) Color(0xFFF59B56) else Color(0xFFD45520),
+            onAccent = if (dark) Color(0xFF1D0C05) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFFC63A2B),
+            swatchEnd = Color(0xFFFF8A2B),
+            shapeSeed = 0.4f,
+        )
+        BackdropPreset.SILICON_FROST -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF0A0D14) else Color(0xFFCDD4DF),
+            orbCore = Color(0xFF0A1633),
+            orbMid = Color(0xFF1E63D6),
+            orbCrown = Color(0xFF69D6FF),
+            orbBloom = Color(0xFFC2EEFF),
+            accent = if (dark) Color(0xFF56CAFF) else Color(0xFF0C74C4),
+            onAccent = if (dark) Color(0xFF041624) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFF1E63D6),
+            swatchEnd = Color(0xFF69D6FF),
+            shapeSeed = 1.7f,
+        )
+        BackdropPreset.BIOS_MIDNIGHT -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF0B0B14) else Color(0xFFCECEDE),
+            orbCore = Color(0xFF120E30),
+            orbMid = Color(0xFF493CC4),
+            orbCrown = Color(0xFF9D8FFF),
+            orbBloom = Color(0xFFCFC8FF),
+            accent = if (dark) Color(0xFF9A8EFF) else Color(0xFF4E44C4),
+            onAccent = if (dark) Color(0xFF0D0A24) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFF493CC4),
+            swatchEnd = Color(0xFF9D8FFF),
+            shapeSeed = 2.9f,
+        )
+        BackdropPreset.KERNEL_MATRIX -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF090F0F) else Color(0xFFC8D4D1),
+            orbCore = Color(0xFF071E1A),
+            orbMid = Color(0xFF0F8C73),
+            orbCrown = Color(0xFF4BE6B8),
+            orbBloom = Color(0xFFABF7DF),
+            accent = if (dark) Color(0xFF3FDCA8) else Color(0xFF0C8563),
+            onAccent = if (dark) Color(0xFF041D15) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFF0F8C73),
+            swatchEnd = Color(0xFF4BE6B8),
+            shapeSeed = 4.1f,
+        )
+        BackdropPreset.THERMAL_THROTTLING -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF100B0E) else Color(0xFFD2C7CC),
+            orbCore = Color(0xFF210912),
+            orbMid = Color(0xFFBA264F),
+            orbCrown = Color(0xFFFF7A8C),
+            orbBloom = Color(0xFFFFC4CC),
+            accent = if (dark) Color(0xFFFF7D92) else Color(0xFFC43054),
+            onAccent = if (dark) Color(0xFF22060C) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFFBA264F),
+            swatchEnd = Color(0xFFFF7A8C),
+            shapeSeed = 5.3f,
+        )
+        BackdropPreset.CYBERDECK_CRT -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF0E0A13) else Color(0xFFCFC5D4),
+            orbCore = Color(0xFF1D0B26),
+            orbMid = Color(0xFF9E36B5),
+            orbCrown = Color(0xFFF28CE0),
+            orbBloom = Color(0xFFF9C6F0),
+            accent = if (dark) Color(0xFFE08AF2) else Color(0xFF8C30AB),
+            onAccent = if (dark) Color(0xFF1D0724) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFF9E36B5),
+            swatchEnd = Color(0xFFF28CE0),
+            shapeSeed = 6.6f,
+        )
+        BackdropPreset.GRAPHITE_CORE -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF0B0C10) else Color(0xFFCECFD4),
+            orbCore = Color(0xFF0D1016),
+            orbMid = Color(0xFF515C70),
+            orbCrown = Color(0xFFD0DAE8),
+            orbBloom = Color(0xFFECF1F8),
+            accent = if (dark) Color(0xFFA9C5EB) else Color(0xFF334155),
+            onAccent = if (dark) Color(0xFF0D121C) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFF515C70),
+            swatchEnd = Color(0xFFD0DAE8),
+            shapeSeed = 7.9f,
+        )
+    }
+}
 
 @Immutable
 data class RelayColors(
@@ -61,91 +165,116 @@ data class RelayColors(
     val danger: Color,
     val glassBorder: Color,
     val glassHighlight: Color,
-    val cobalt: Color,
-    val cobaltDeep: Color,
+    val glassTopVeil: Color,
+    val glassBottomVeil: Color,
+    val orbCore: Color,
+    val orbMid: Color,
+    val orbCrown: Color,
+    val orbBloom: Color,
     val specularTop: Color,
     val specularBottom: Color,
-    val fluteHighlight: Color,
+    val shadowOuter: Color,
+    val divider: Color,
 )
 
-val DarkRelayColors = RelayColors(
-    dark = true,
-    bgBase = Color(0xFF05070C),
-    card1 = Color(0xBA0A0E16),
-    card2 = Color(0xC4101724),
-    control = Color(0xCC162032),
-    input = Color(0xD9080C14),
-    chip = Color(0xD6162032),
-    chipFg = Color(0xFFCBD8EB),
-    modal = Color(0xEB0A0F18),
-    item = Color(0x11BADCFF),
-    pillTrack = Color(0xD9080C14),
-    toggleOff = Color(0xFF222E42),
-    text1 = Color(0xFFF3F7FF),
-    text2 = Color(0xFF92A4BF),
-    textMuted = Color(0xFF7688A6),
-    accent = Color(0xFF38BDF8),
-    accentDot = Color(0xFF38BDF8),
-    accentSoft = Color(0x2438BDF8),
-    onAccent = Color(0xFF041320),
-    rowSelected = Color(0x292563EB),
-    mutedBtnBg = Color(0x2438BDF8),
-    mutedBtnFg = Color(0xFFD6F3FF),
-    pingOk = Color(0xFF10B981),
-    warn = Color(0xFFF59E0B),
-    danger = Color(0xFFEF4444),
-    glassBorder = Color(0x1AB8DCFF),
-    glassHighlight = Color(0x18E2F2FF),
-    cobalt = Color(0xFF2563EB),
-    cobaltDeep = Color(0xFF0B2C8F),
-    specularTop = Color(0x5CE2F2FF),
-    specularBottom = Color(0x3D2563EB),
-    fluteHighlight = Color(0x20D6F0FF),
-)
+fun relayColorsFor(darkTheme: Boolean, preset: BackdropPreset): RelayColors {
+    val pal = glassPaletteFor(preset, darkTheme)
+    val accent = pal.accent
+    return if (darkTheme) {
+        RelayColors(
+            dark = true,
+            bgBase = pal.bgBase,
+            card1 = Color(0x8C12141C),
+            card2 = Color(0x16FFFFFF),
+            control = Color(0x22FFFFFF),
+            input = Color(0x6B0A0B10),
+            chip = Color(0x1EFFFFFF),
+            chipFg = Color(0xFFE7EDF8),
+            modal = Color(0xEB14151D),
+            item = Color(0x12FFFFFF),
+            pillTrack = Color(0x700A0B10),
+            toggleOff = Color(0x30FFFFFF),
+            text1 = Color(0xFFF7F8FC),
+            text2 = Color(0xC4E8EEFA),
+            textMuted = Color(0x94D4DEF0),
+            accent = accent,
+            accentDot = accent,
+            accentSoft = accent.copy(alpha = 0.18f),
+            onAccent = pal.onAccent,
+            rowSelected = accent.copy(alpha = 0.18f),
+            mutedBtnBg = accent.copy(alpha = 0.18f),
+            mutedBtnFg = Color(0xFFF3F6FC),
+            pingOk = Color(0xFF10B981),
+            warn = Color(0xFFF59E0B),
+            danger = Color(0xFFEF4444),
+            glassBorder = Color(0x28FFFFFF),
+            glassHighlight = Color(0x38FFFFFF),
+            glassTopVeil = Color(0x22FFFFFF),
+            glassBottomVeil = Color(0x520B0C12),
+            orbCore = pal.orbCore,
+            orbMid = pal.orbMid,
+            orbCrown = pal.orbCrown,
+            orbBloom = pal.orbBloom,
+            specularTop = Color(0x70FFFFFF),
+            specularBottom = Color(0x36FFFFFF),
+            shadowOuter = Color(0x52000000),
+            divider = Color(0x1EFFFFFF),
+        )
+    } else {
+        RelayColors(
+            dark = false,
+            bgBase = pal.bgBase,
+            card1 = Color(0xB8FFFFFF),
+            card2 = Color(0x76FFFFFF),
+            control = Color(0x8EFFFFFF),
+            input = Color(0xADFFFFFF),
+            chip = Color(0x9EFFFFFF),
+            chipFg = Color(0xFF1D2230),
+            modal = Color(0xF2F7F7FC),
+            item = Color(0x1212141E),
+            pillTrack = Color(0x75FFFFFF),
+            toggleOff = Color(0x38141824),
+            text1 = Color(0xFF12151E),
+            text2 = Color(0xFF3B4354),
+            textMuted = Color(0xFF565F73),
+            accent = accent,
+            accentDot = accent,
+            accentSoft = accent.copy(alpha = 0.15f),
+            onAccent = pal.onAccent,
+            rowSelected = accent.copy(alpha = 0.14f),
+            mutedBtnBg = accent.copy(alpha = 0.15f),
+            mutedBtnFg = accent,
+            pingOk = Color(0xFF059669),
+            warn = Color(0xFFD97706),
+            danger = Color(0xFFDC2626),
+            glassBorder = Color(0x88FFFFFF),
+            glassHighlight = Color(0xE6FFFFFF),
+            glassTopVeil = Color(0x6EFFFFFF),
+            glassBottomVeil = Color(0x42F4F4FA),
+            orbCore = pal.orbCore,
+            orbMid = pal.orbMid,
+            orbCrown = pal.orbCrown,
+            orbBloom = pal.orbBloom,
+            specularTop = Color(0xE8FFFFFF),
+            specularBottom = Color(0x8CFFFFFF),
+            shadowOuter = Color(0x24181422),
+            divider = Color(0x1F12151E),
+        )
+    }
+}
 
-val LightRelayColors = RelayColors(
-    dark = false,
-    bgBase = Color(0xFFEEF3FA),
-    card1 = Color(0xCCFFFFFF),
-    card2 = Color(0xD9F4F8FD),
-    control = Color(0xE0E8EFF9),
-    input = Color(0xEBFFFFFF),
-    chip = Color(0xEAE2EBF8),
-    chipFg = Color(0xFF1E2D44),
-    modal = Color(0xF5FFFFFF),
-    item = Color(0x110F172A),
-    pillTrack = Color(0xEAE4ECF7),
-    toggleOff = Color(0xFFC6D2E3),
-    text1 = Color(0xFF0B1220),
-    text2 = Color(0xFF42526B),
-    textMuted = Color(0xFF60718C),
-    accent = Color(0xFF0284C7),
-    accentDot = Color(0xFF0284C7),
-    accentSoft = Color(0x1F0284C7),
-    onAccent = Color(0xFFFFFFFF),
-    rowSelected = Color(0x1A2563EB),
-    mutedBtnBg = Color(0x240284C7),
-    mutedBtnFg = Color(0xFF0369A1),
-    pingOk = Color(0xFF059669),
-    warn = Color(0xFFD97706),
-    danger = Color(0xFFDC2626),
-    glassBorder = Color(0x1A0F2242),
-    glassHighlight = Color(0xE0FFFFFF),
-    cobalt = Color(0xFF2563EB),
-    cobaltDeep = Color(0xFF1D4ED8),
-    specularTop = Color(0xE0FFFFFF),
-    specularBottom = Color(0x2E2563EB),
-    fluteHighlight = Color(0x52FFFFFF),
-)
+val DarkRelayColors = relayColorsFor(darkTheme = true, preset = BackdropPreset.SPOTIFY_WRAPPED)
+val LightRelayColors = relayColorsFor(darkTheme = false, preset = BackdropPreset.SPOTIFY_WRAPPED)
 
 val LocalRelayColors = staticCompositionLocalOf { DarkRelayColors }
 
 @Composable
 fun RemontyashTheme(
     darkTheme: Boolean = true,
+    backdropPreset: BackdropPreset = BackdropPreset.SPOTIFY_WRAPPED,
     content: @Composable () -> Unit,
 ) {
-    val relayColors = if (darkTheme) DarkRelayColors else LightRelayColors
+    val relayColors = relayColorsFor(darkTheme = darkTheme, preset = backdropPreset)
     val m3Scheme = if (darkTheme) {
         darkColorScheme(
             primary = relayColors.accent,

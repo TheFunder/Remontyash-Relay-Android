@@ -1,10 +1,15 @@
 package com.remontyash.relay.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -38,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +56,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.core.AppBrand
+import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.GeoDatabaseStatus
 import com.remontyash.relay.data.GraphicsQuality
@@ -62,13 +70,16 @@ import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedPillSwitch
 import com.remontyash.relay.ui.components.FrostedToggle
 import com.remontyash.relay.ui.components.SectionLabel
+import com.remontyash.relay.ui.components.bounceClickable
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
+import com.remontyash.relay.ui.theme.glassPaletteFor
 import com.remontyash.relay.vpn.RelayVpnService
 import kotlinx.coroutines.flow.StateFlow
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     stored: StoredRelayState,
@@ -77,6 +88,7 @@ fun SettingsScreen(
     coreVersion: String,
     logsFlow: StateFlow<List<LogEntry>>,
     onSetDarkMode: (Boolean) -> Unit,
+    onSetBackdropPreset: (BackdropPreset) -> Unit,
     onSetGraphicsQuality: (GraphicsQuality) -> Unit,
     onSetAutoConnect: (Boolean) -> Unit,
     onSetAutoFailover: (Boolean) -> Unit,
@@ -121,7 +133,7 @@ fun SettingsScreen(
 
         when (section) {
             0 -> {
-                FrostedCard(radius = 14.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Оформление")
                     Spacer(Modifier.height(10.dp))
 
@@ -132,7 +144,58 @@ fun SettingsScreen(
                             onSelect = onSetDarkMode,
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
+
+                    SectionLabel("Палитра и фигура фона")
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BackdropPreset.entries.forEach { preset ->
+                            val active = s.backdropPreset == preset
+                            val pal = remember(preset, s.darkMode) { glassPaletteFor(preset, s.darkMode) }
+                            val chipShape = RoundedCornerShape(10.dp)
+                            Row(
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(if (active) colors.rowSelected else colors.card2)
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            if (active) colors.accent.copy(alpha = 0.65f) else colors.glassBorder,
+                                        ),
+                                        chipShape,
+                                    )
+                                    .bounceClickable(scaleTarget = 0.96f, haptic = true) {
+                                        onSetBackdropPreset(preset)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(listOf(pal.swatchStart, pal.swatchEnd)),
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                )
+                                Text(
+                                    text = preset.label,
+                                    fontFamily = GolosFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) colors.text1 else colors.text2,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
 
                     SectionLabel("Графика фона")
                     Spacer(Modifier.height(6.dp))
@@ -147,7 +210,7 @@ fun SettingsScreen(
             }
 
             1 -> {
-                FrostedCard(radius = 14.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Маршрутизация и туннель")
                     Spacer(Modifier.height(10.dp))
 
@@ -212,7 +275,7 @@ fun SettingsScreen(
             }
 
             2 -> {
-                FrostedCard(radius = 14.dp, contentPadding = PaddingValues(14.dp)) {
+                FrostedCard(radius = 18.dp, contentPadding = PaddingValues(14.dp)) {
                     SectionLabel("Ядро Citrus и Geo-базы")
                     Spacer(Modifier.height(10.dp))
 
@@ -399,7 +462,8 @@ private fun LogsModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(520.dp),
-                radius = 12.dp,
+                radius = 18.dp,
+                isModal = true,
                 contentPadding = PaddingValues(14.dp),
             ) {
                 Row(
