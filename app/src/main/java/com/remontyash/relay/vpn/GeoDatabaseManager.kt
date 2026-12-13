@@ -22,6 +22,7 @@ object GeoDatabaseManager {
 
     private const val PREFS_GEO = "remontyash_geo_meta"
     private const val KEY_UPDATED_AT = "updated_at_label"
+    private const val MAX_GEO_BYTES = 64L * 1024L * 1024L
 
     @Volatile
     private var bundledReady = false
@@ -31,7 +32,7 @@ object GeoDatabaseManager {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -127,8 +128,24 @@ object GeoDatabaseManager {
                     error("HTTP ${resp.code} при загрузке ${dest.name}")
                 }
                 val body = resp.body ?: error("Пустой ответ при загрузке ${dest.name}")
+                val contentLen = body.contentLength()
+                if (contentLen > MAX_GEO_BYTES) {
+                    error("Файл ${dest.name} превышает лимит 64 МБ")
+                }
                 FileOutputStream(tmp).use { out ->
-                    body.byteStream().copyTo(out, bufferSize = 64 * 1024)
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    body.byteStream().use { input ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_GEO_BYTES) {
+                                error("Файл ${dest.name} превышает лимит 64 МБ")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                    }
                 }
             }
             if (tmp.length() < minBytes) {

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.Formatters
@@ -69,6 +70,7 @@ import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.vpn.RelayVpnService
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun SettingsScreen(
@@ -76,7 +78,7 @@ fun SettingsScreen(
     geoStatus: GeoDatabaseStatus,
     updatingGeo: Boolean,
     coreVersion: String,
-    logs: List<LogEntry>,
+    logsFlow: StateFlow<List<LogEntry>>,
     onSetDarkMode: (Boolean) -> Unit,
     onSetBackdropPreset: (BackdropPreset) -> Unit,
     onSetBackdropIntensity: (Int) -> Unit,
@@ -100,6 +102,7 @@ fun SettingsScreen(
     val s = stored.settings
     var section by remember { mutableIntStateOf(0) } // 0=UI, 1=Network, 2=Core/Geo
     var showLogsModal by remember { mutableStateOf(false) }
+    val logs by logsFlow.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier

@@ -1,5 +1,6 @@
 package com.remontyash.relay
 
+import com.remontyash.relay.update.AppUpdater
 import com.remontyash.relay.update.isNewerVersion
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,5 +19,24 @@ class AppUpdaterVersionTest {
         assertFalse(isNewerVersion("2.1.0", "2.1.0"))
         assertFalse(isNewerVersion("v2.0.9", "2.1.0"))
         assertFalse(isNewerVersion("2.1", "2.1.0"))
+    }
+
+    @Test
+    fun validatesReleaseAssetUrls() {
+        assertTrue(
+            AppUpdater.isAllowedReleaseAssetUrl(
+                "https://github.com/TheFunder/Remontyash-Relay-Android/releases/download/v3.0.3/ASTAT-3.0.3-release.apk"
+            )
+        )
+        assertFalse(
+            AppUpdater.isAllowedReleaseAssetUrl(
+                "http://github.com/TheFunder/Remontyash-Relay-Android/releases/download/v3.0.3/app.apk"
+            )
+        )
+        assertFalse(
+            AppUpdater.isAllowedReleaseAssetUrl(
+                "https://attacker.invalid/ASTAT-3.0.3-release.apk"
+            )
+        )
     }
 }

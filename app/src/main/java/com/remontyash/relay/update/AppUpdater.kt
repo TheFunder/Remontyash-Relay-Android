@@ -54,6 +54,8 @@ fun isNewerVersion(remote: String, local: String): Boolean {
  */
 object AppUpdater {
     private const val LATEST_URL = com.remontyash.relay.core.AppBrand.UPDATE_LATEST_URL
+    private const val ALLOWED_RELEASE_PREFIX =
+        "https://github.com/TheFunder/Remontyash-Relay-Android/releases/download/"
     const val ACTION_INSTALL_RESULT = "com.remontyash.relay.UPDATE_INSTALL_RESULT"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -63,16 +65,27 @@ object AppUpdater {
     @Volatile
     private var busy = false
 
+    @Volatile
+    private var lastUpdateInfo: UpdateInfo? = null
+
+    internal fun isAllowedReleaseAssetUrl(url: String): Boolean =
+        url.startsWith(ALLOWED_RELEASE_PREFIX) && !url.contains("..")
+
     private val client by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
-    private fun apkFile(context: Context): File =
-        File(context.applicationContext.cacheDir, "updates/update.apk")
+    private fun apkFile(context: Context, version: String): File {
+        val safeVer = version.map { ch ->
+            if (ch.isLetterOrDigit() || ch == '.' || ch == '-') ch else '_'
+        }.joinToString("")
+        return File(context.applicationContext.cacheDir, "updates/update-$safeVer.apk")
+    }
 
     fun checkOnLaunch(context: Context) {
         if (busy) return
@@ -96,7 +109,7 @@ object AppUpdater {
     }
 
     fun retry(context: Context) {
-        val info = (state.value as? UpdateState.Failed)?.info
+        val info = (state.value as? UpdateState.Failed)?.info ?: lastUpdateInfo
         if (busy) return
         if (info == null) {
             checkOnLaunch(context)
@@ -118,7 +131,8 @@ object AppUpdater {
     }
 
     internal fun reportFailure(message: String) {
-        _state.value = UpdateState.Failed(message, (state.value as? UpdateState.Failed)?.info)
+        val info = (state.value as? UpdateState.Failed)?.info ?: lastUpdateInfo
+        _state.value = UpdateState.Failed(message, info)
     }
 
     internal fun reportDone() {
@@ -138,10 +152,13 @@ object AppUpdater {
             val assets = json.optJSONArray("assets") ?: return null
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
-                if (a.optString("name").endsWith(".apk", ignoreCase = true)) {
+                val downloadUrl = a.optString("browser_download_url")
+                if (a.optString("name").endsWith(".apk", ignoreCase = true) &&
+                    isAllowedReleaseAssetUrl(downloadUrl)
+                ) {
                     return UpdateInfo(
                         version = tag.removePrefix("v"),
-                        url = a.getString("browser_download_url"),
+                        url = downloadUrl,
                         size = a.optLong("size", -1L),
                     )
                 }
@@ -151,21 +168,29 @@ object AppUpdater {
     }
 
     private fun downloadAndInstall(context: Context, info: UpdateInfo) {
-        val file = apkFile(context)
+        lastUpdateInfo = info
+        if (!isAllowedReleaseAssetUrl(info.url)) {
+            _state.value = UpdateState.Failed("Недопустимый источник загрузки обновления", info)
+            return
+        }
+        val file = apkFile(context, info.version)
+        val part = File(file.parentFile, "${file.name}.part")
+        var renamed = false
         try {
             file.parentFile?.mkdirs()
             val cachedOk = file.isFile && info.size > 0 && file.length() == info.size
             if (!cachedOk) {
                 _state.value = UpdateState.Downloading(info.version, 0f)
-                val part = File(file.parentFile, "update.apk.part")
                 val req = Request.Builder().url(info.url)
                     .header("User-Agent", com.remontyash.relay.core.AppBrand.userAgent(BuildConfig.VERSION_NAME))
                     .build()
+                var expectedTotal = info.size
+                var done = 0L
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val body = resp.body ?: error("Пустой ответ сервера")
                     val total = body.contentLength().takeIf { it > 0 } ?: info.size
-                    var done = 0L
+                    expectedTotal = total
                     var lastPct = -1
                     body.byteStream().use { input ->
                         part.outputStream().use { out ->
@@ -186,12 +211,12 @@ object AppUpdater {
                         }
                     }
                 }
-                if (info.size > 0 && part.length() != info.size) {
-                    part.delete()
+                if (expectedTotal > 0 && done != expectedTotal) {
                     error("Файл загружен не полностью")
                 }
                 if (file.exists()) file.delete()
                 if (!part.renameTo(file)) error("Не удалось сохранить обновление")
+                renamed = true
             }
 
             val pm = context.packageManager
@@ -209,6 +234,10 @@ object AppUpdater {
             install(context, file, info)
         } catch (e: Exception) {
             _state.value = UpdateState.Failed("Не удалось обновиться: ${e.message ?: e.javaClass.simpleName}", info)
+        } finally {
+            if (!renamed && part.exists()) {
+                part.delete()
+            }
         }
     }
 
@@ -218,18 +247,27 @@ object AppUpdater {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
         val id = installer.createSession(params)
+        var committed = false
         installer.openSession(id).use { session ->
-            file.inputStream().use { input ->
-                session.openWrite("update.apk", 0, file.length()).use { out ->
-                    input.copyTo(out, 128 * 1024)
-                    session.fsync(out)
+            try {
+                file.inputStream().use { input ->
+                    session.openWrite("update.apk", 0, file.length()).use { out ->
+                        input.copyTo(out, 128 * 1024)
+                        session.fsync(out)
+                    }
                 }
+                val intent = Intent(context, UpdateInstallReceiver::class.java).setAction(ACTION_INSTALL_RESULT)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+                val pending = PendingIntent.getBroadcast(context, id, intent, flags)
+                session.commit(pending.intentSender)
+                committed = true
+            } catch (t: Throwable) {
+                if (!committed) {
+                    runCatching { session.abandon() }
+                }
+                throw t
             }
-            val intent = Intent(context, UpdateInstallReceiver::class.java).setAction(ACTION_INSTALL_RESULT)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-            val pending = PendingIntent.getBroadcast(context, id, intent, flags)
-            session.commit(pending.intentSender)
         }
     }
 }

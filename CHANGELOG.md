@@ -1,5 +1,19 @@
 # Changelog — ASTAT Android
 
+## [3.0.3] — 2026-12-13 • Element 85 `[At]`
+
+### Сетевое ядро, Always-On VPN и JNI
+- Реализована поддержка системного запуска Always-On VPN (`VpnService.SERVICE_INTERFACE` / `intent == null`) без краша `ForegroundServiceDidNotStartInTimeException`.
+- Сериализован `onDestroy()` через `coreLock`, владение TUN FD передаётся до `startTun` (исключён double-close `fdsan`), атомарные `.update` обновления состояния и логов.
+- Переход на `registerDefaultNetworkCallback` с вызовом `setUnderlyingNetworks`, закрытием старых соединений при смене сети и корректным форматом IPv6 DNS (`[ip]:53` без `%zone`).
+- Убран `setMetered(false)`, удалён дублирующий `fallback` в `CitrusConfigBuilder`, `nameserver-policy` для `geosite:category-ru` применяется только в `ALL_EXCEPT_RU`.
+
+### Производительность, Pulse, парсеры и безопасность
+- Перенос чтения/сохранения состояния, выбора сервера, парсинга импорта и `GeoDatabaseManager.getStatus` с `Dispatchers.Main` на `Dispatchers.IO` с debounce и `apply()`.
+- `PulseEngine`: кооперативная отмена (`executeCancellable` + `.callTimeout(5s)` + корректный проброс `CancellationException`) и исправление ложного штрафа RU-пинга при `baseline == null`.
+- `SnowOverlay`: исправлены пороги слоёв для `POOL_SIZE = 100` и закешированы градиентные `Brush` вне `onDraw`; подписка на `logs` перенесена с корня `MainActivity` в `SettingsScreen`.
+- Отключён глобальный cleartext HTTP (`usesCleartextTraffic="false"`), запрещены HTTPS→HTTP редиректы, добавлен лимит глубины рекурсии YAML (`8`), allowlist полей `rawProxyConfigJson`, переименование зарезервированных имён, проверка домена/размера и отмена `PackageInstaller.Session` в `AppUpdater`.
+
 ## [3.0.2] — 2026-12-13 • Element 85 `[At]`
 
 ### Обновление иконок приложения

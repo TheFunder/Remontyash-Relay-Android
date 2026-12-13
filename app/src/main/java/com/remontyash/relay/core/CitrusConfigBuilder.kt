@@ -19,6 +19,82 @@ data class BuiltCitrusConfig(
 object CitrusConfigBuilder {
     private val json = Json { ignoreUnknownKeys = true }
 
+    private val RESERVED_PROXY_NAMES = setOf(
+        "proxy",
+        "direct",
+        "reject",
+        "reject-drop",
+        "pass",
+        "compatible",
+        "global",
+    )
+
+    private val ALLOWED_RAW_PROXY_KEYS = setOf(
+        "type",
+        "server",
+        "port",
+        "udp",
+        "uuid",
+        "password",
+        "cipher",
+        "flow",
+        "network",
+        "tls",
+        "servername",
+        "sni",
+        "alpn",
+        "client-fingerprint",
+        "skip-cert-verify",
+        "fingerprint",
+        "packet-encoding",
+        "reality-opts",
+        "ws-opts",
+        "grpc-opts",
+        "h2-opts",
+        "http-opts",
+        "xhttp-opts",
+        "ports",
+        "mport",
+        "up",
+        "down",
+        "obfs",
+        "obfs-password",
+        "obfs-min-packet-size",
+        "obfs-max-packet-size",
+        "auth-str",
+        "hop-interval",
+        "congestion-controller",
+        "udp-relay-mode",
+        "reduce-rtt",
+        "disable-sni",
+        "heartbeat-interval",
+        "request-timeout",
+        "max-udp-relay-packet-size",
+        "fast-open",
+        "ip",
+        "ipv6",
+        "private-key",
+        "public-key",
+        "pre-shared-key",
+        "reserved",
+        "mtu",
+        "peers",
+        "remote-dns-resolve",
+        "dns",
+        "username",
+        "idle-session-check-interval",
+        "idle-session-timeout",
+        "min-idle-session",
+        "udp-over-tcp",
+        "udp-over-tcp-version",
+        "encryption",
+        "header",
+        "headers",
+        "path",
+        "host",
+        "mode",
+    )
+
     fun buildConfig(
         selected: ServerNode,
         allNodes: List<ServerNode>,
@@ -32,17 +108,24 @@ object CitrusConfigBuilder {
             allNodes.forEach { if (it.id != selected.id) add(it) }
         }
 
-        val usedNames = linkedSetOf<String>()
+        val usedNamesLower = linkedSetOf<String>().apply { addAll(RESERVED_PROXY_NAMES) }
         val idToName = linkedMapOf<String, String>()
         val proxiesList = mutableListOf<JsonObject>()
         val proxyNames = mutableListOf<JsonElement>()
 
         for (node in ordered) {
             if (idToName.containsKey(node.id)) continue
+            val rawType = node.rawProxyConfigJson?.let { raw ->
+                runCatching { json.parseToJsonElement(raw).jsonObject["type"] }
+                    .getOrNull()
+                    ?.let { (it as? JsonPrimitive)?.content }
+            }
+            if (rawType.equals("vmess", ignoreCase = true)) continue
+
             val baseName = node.name.trim().ifEmpty { "${node.server}:${node.port}" }
             var candidate = baseName
             var suffix = 2
-            while (!usedNames.add(candidate)) {
+            while (!usedNamesLower.add(candidate.lowercase())) {
                 candidate = "$baseName #$suffix"
                 suffix++
             }
@@ -143,18 +226,25 @@ object CitrusConfigBuilder {
                             "ntp.*.com",
                         ).map(::JsonPrimitive)
                     ),
-                    "proxy-server-nameserver" to JsonArray(listOf("77.88.8.8", "1.1.1.1", "8.8.8.8").map(::JsonPrimitive)),
-                    "default-nameserver" to JsonArray(listOf("77.88.8.8", "1.1.1.1", "8.8.8.8").map(::JsonPrimitive)),
+                    "proxy-server-nameserver" to JsonArray(
+                        listOf("https://1.1.1.1/dns-query", "https://9.9.9.9/dns-query", "tls://1.1.1.1:853")
+                            .map(::JsonPrimitive)
+                    ),
+                    "default-nameserver" to JsonArray(listOf("1.1.1.1", "9.9.9.9").map(::JsonPrimitive)),
                     "nameserver" to JsonArray(
                         listOf("https://1.1.1.1/dns-query", "https://dns.quad9.net/dns-query").map(::JsonPrimitive)
                     ),
-                    "fallback" to JsonArray(
-                        listOf("https://1.1.1.1/dns-query", "https://dns.quad9.net/dns-query").map(::JsonPrimitive)
-                    ),
                     "nameserver-policy" to JsonObject(
-                        mapOf(
-                            "geosite:category-ru" to JsonArray(listOf("77.88.8.8", "77.88.8.1").map(::JsonPrimitive))
-                        )
+                        buildMap {
+                            put("*.lan", JsonPrimitive("system"))
+                            put("*.local", JsonPrimitive("system"))
+                            if (routing == RoutingMode.ALL_EXCEPT_RU) {
+                                put(
+                                    "geosite:category-ru",
+                                    JsonArray(listOf("77.88.8.8", "77.88.8.1").map(::JsonPrimitive)),
+                                )
+                            }
+                        }
                     ),
                 )
             ),
@@ -190,9 +280,13 @@ object CitrusConfigBuilder {
     fun nodeToProxyObject(node: ServerNode, uniqueName: String): JsonObject {
         node.rawProxyConfigJson?.let { raw ->
             runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()?.let { parsed ->
-                val map = parsed.toMutableMap()
+                val map = linkedMapOf<String, JsonElement>()
+                for ((k, v) in parsed) {
+                    if (k in ALLOWED_RAW_PROXY_KEYS) {
+                        map[k] = v
+                    }
+                }
                 map["name"] = JsonPrimitive(uniqueName)
-                map.remove("tag")
                 if (!map.containsKey("udp")) map["udp"] = JsonPrimitive(true)
                 return JsonObject(map)
             }
@@ -329,7 +423,7 @@ object CitrusConfigBuilder {
 
         node.extraParamsJson?.let { raw ->
             runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()?.forEach { (k, v) ->
-                if (k != "name" && k != "tag" && !m.containsKey(k)) {
+                if (k in ALLOWED_RAW_PROXY_KEYS && !m.containsKey(k)) {
                     m[k] = v
                 }
             }

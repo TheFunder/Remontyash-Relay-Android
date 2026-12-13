@@ -75,6 +75,29 @@ class PulseEngineTest {
     }
 
     @Test
+    fun baselineNullDoesNotPenalizeNormalRuLatency() {
+        val ru180 = sample("TUN Mode (SE)", true, 55, 80.0, globalOk = true, ruOk = true).let { s ->
+            s.copy(
+                services = s.services.map {
+                    if (it.category == "ru") it.copy(latencyMs = 180) else it
+                }
+            )
+        }
+        val verdictOk = PulseEngine.computeVerdict(null, ru180, RoutingMode.ALL_EXCEPT_RU)
+        assertTrue(verdictOk.ruDirectOk)
+
+        val ru450 = ru180.let { s ->
+            s.copy(
+                services = s.services.map {
+                    if (it.category == "ru") it.copy(latencyMs = 450) else it
+                }
+            )
+        }
+        val verdictSlow = PulseEngine.computeVerdict(null, ru450, RoutingMode.ALL_EXCEPT_RU)
+        assertFalse(verdictSlow.ruDirectOk)
+    }
+
+    @Test
     fun detectsPre300VersionsCleanly() {
         assertFalse(isVersionBefore300(null))
         assertTrue(isVersionBefore300("2.1.2"))

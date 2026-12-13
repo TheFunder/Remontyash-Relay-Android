@@ -31,11 +31,13 @@ import com.remontyash.relay.data.RelayRepository
 import com.remontyash.relay.vpn.GeoDatabaseManager
 import com.remontyash.relay.vpn.RelayRuntimeState
 import com.remontyash.relay.vpn.RelayVpnService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,16 +48,23 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = RelayRepository(application)
+    private val persistMutex = Mutex()
+    private var debouncedSaveJob: Job? = null
 
-    private val _storedState = MutableStateFlow(repo.loadState())
+    private val _storedState = MutableStateFlow(StoredRelayState())
     val storedState: StateFlow<StoredRelayState> = _storedState.asStateFlow()
+
+    private val _stateLoaded = MutableStateFlow(false)
+    val stateLoaded: StateFlow<Boolean> = _stateLoaded.asStateFlow()
 
     val runtimeState: StateFlow<RelayRuntimeState> = RelayVpnService.runtimeState
     val connectionState: StateFlow<ConnectionState> = RelayVpnService.runtimeState
@@ -73,7 +82,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val _updatingGeo = MutableStateFlow(false)
     val updatingGeo: StateFlow<Boolean> = _updatingGeo.asStateFlow()
 
-    private val _geoStatus = MutableStateFlow(GeoDatabaseManager.getStatus(application))
+    private val _geoStatus = MutableStateFlow(GeoDatabaseStatus())
     val geoStatus: StateFlow<GeoDatabaseStatus> = _geoStatus.asStateFlow()
 
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
@@ -100,6 +109,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            val loaded = repo.loadState()
+            _storedState.value = loaded
+            _stateLoaded.value = true
             GeoDatabaseManager.ensureBundledGeoDatabases(getApplication())
             _geoStatus.value = GeoDatabaseManager.getStatus(getApplication())
             loadInstalledApps()
@@ -140,21 +152,44 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun updateState(transform: (StoredRelayState) -> StoredRelayState) {
-        var latest: StoredRelayState? = null
-        _storedState.update { cur ->
-            transform(cur).also { latest = it }
+    private fun schedulePersist(debounced: Boolean) {
+        if (debounced) {
+            debouncedSaveJob?.cancel()
+            debouncedSaveJob = viewModelScope.launch(Dispatchers.IO) {
+                delay(180L)
+                persistMutex.withLock {
+                    repo.saveState(_storedState.value)
+                }
+            }
+        } else {
+            debouncedSaveJob?.cancel()
+            viewModelScope.launch(Dispatchers.IO) {
+                persistMutex.withLock {
+                    repo.saveState(_storedState.value)
+                }
+            }
         }
-        latest?.let { repo.saveState(it) }
     }
 
-    fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        updateState { it.copy(settings = transform(it.settings)) }
+    private fun updateState(
+        debounced: Boolean = false,
+        transform: (StoredRelayState) -> StoredRelayState,
+    ) {
+        _storedState.update(transform)
+        schedulePersist(debounced)
+    }
+
+    fun updateSettings(
+        debounced: Boolean = false,
+        transform: (AppSettings) -> AppSettings,
+    ) {
+        updateState(debounced) { it.copy(settings = transform(it.settings)) }
     }
 
     fun setDarkMode(dark: Boolean) = updateSettings { it.copy(darkMode = dark) }
     fun setBackdropPreset(preset: BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
-    fun setBackdropIntensity(intensity: Int) = updateSettings { it.copy(backdropIntensity = intensity.coerceIn(0, 100)) }
+    fun setBackdropIntensity(intensity: Int) =
+        updateSettings(debounced = true) { it.copy(backdropIntensity = intensity.coerceIn(0, 100)) }
     fun setBackdropAnimated(animated: Boolean) = updateSettings { it.copy(backdropAnimated = animated) }
     fun setGraphicsQuality(quality: GraphicsQuality) = updateSettings { it.copy(graphicsQuality = quality) }
     fun setRgbAccentEnabled(enabled: Boolean) = updateSettings { it.copy(rgbAccentEnabled = enabled) }
@@ -194,17 +229,20 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         val node = _storedState.value.nodes.firstOrNull { it.id == serverId } ?: return
         updateSettings { it.copy(selectedServerId = serverId) }
         if (runtimeState.value.connectionState == ConnectionState.Connected) {
-            val built = CitrusConfigBuilder.buildConfig(
-                selected = node,
-                allNodes = _storedState.value.nodes,
-                routing = _storedState.value.settings.routingMode,
-                ipv6 = _storedState.value.settings.ipv6Enabled,
-                bypassLan = _storedState.value.settings.bypassLan,
-            )
-            val proxyName = built.nodeIdToProxyName[node.id] ?: node.name
-            repo.writeActiveProfileConfig(built.yaml, proxyName)
-            val intent = RelayVpnService.buildSwitchProxyIntent(getApplication(), proxyName)
-            getApplication<Application>().startService(intent)
+            val snapshot = _storedState.value
+            viewModelScope.launch(Dispatchers.IO) {
+                val built = CitrusConfigBuilder.buildConfig(
+                    selected = node,
+                    allNodes = snapshot.nodes,
+                    routing = snapshot.settings.routingMode,
+                    ipv6 = snapshot.settings.ipv6Enabled,
+                    bypassLan = snapshot.settings.bypassLan,
+                )
+                val proxyName = built.nodeIdToProxyName[node.id] ?: node.name
+                repo.writeActiveProfileConfig(built.yaml, proxyName)
+                val intent = RelayVpnService.buildSwitchProxyIntent(getApplication(), proxyName)
+                getApplication<Application>().startService(intent)
+            }
         }
     }
 
@@ -255,48 +293,54 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         val sub = _storedState.value.subscriptions.firstOrNull { it.id == subId } ?: return
         subsJob?.cancel()
         subsJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
             _updatingSubs.value = true
-            val result = withContext(Dispatchers.IO) {
-                SubscriptionParser.fetchSubscription(sub.url, sub.name)
-            }
-            result.onSuccess { res ->
-                val updatedSub = sub.copy(
-                    name = res.title ?: sub.name,
-                    updatedAt = SubscriptionParser.nowLabel(),
-                    nodeCount = res.nodes.size,
-                    lastError = null,
-                    isMikanPanel = res.isMikanPanel,
-                    mikanConn = res.mikanConn,
-                    updateIntervalHours = res.updateIntervalHours,
-                    usedBytes = res.usedBytes,
-                    totalBytes = res.totalBytes,
-                    expireTs = res.expireTs,
-                    webPageUrl = res.webPageUrl,
-                )
-                val newNodes = res.nodes.map { it.copy(subId = subId, group = updatedSub.name) }
-                updateState { st ->
-                    val preservedDelayById = st.nodes.associate { it.id to it.delayMs }
-                    val mergedSubNodes = newNodes.map { it.copy(delayMs = preservedDelayById[it.id]) }
-                    val otherNodes = st.nodes.filterNot { it.subId == subId }
-                    val combined = otherNodes + mergedSubNodes
-                    val nextSelected = st.settings.selectedServerId
-                        ?.takeIf { sel -> combined.any { it.id == sel } }
-                        ?: combined.firstOrNull()?.id
-                    st.copy(
-                        subscriptions = st.subscriptions.map { if (it.id == subId) updatedSub else it },
-                        nodes = combined,
-                        settings = st.settings.copy(selectedServerId = nextSelected),
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    SubscriptionParser.fetchSubscription(sub.url, sub.name)
+                }
+                result.onSuccess { res ->
+                    val updatedSub = sub.copy(
+                        name = res.title ?: sub.name,
+                        updatedAt = SubscriptionParser.nowLabel(),
+                        nodeCount = res.nodes.size,
+                        lastError = null,
+                        isMikanPanel = res.isMikanPanel,
+                        mikanConn = res.mikanConn,
+                        updateIntervalHours = res.updateIntervalHours,
+                        usedBytes = res.usedBytes,
+                        totalBytes = res.totalBytes,
+                        expireTs = res.expireTs,
+                        webPageUrl = res.webPageUrl,
                     )
+                    val newNodes = res.nodes.map { it.copy(subId = subId, group = updatedSub.name) }
+                    updateState { st ->
+                        val preservedDelayById = st.nodes.associate { it.id to it.delayMs }
+                        val mergedSubNodes = newNodes.map { it.copy(delayMs = preservedDelayById[it.id]) }
+                        val otherNodes = st.nodes.filterNot { it.subId == subId }
+                        val combined = otherNodes + mergedSubNodes
+                        val nextSelected = st.settings.selectedServerId
+                            ?.takeIf { sel -> combined.any { it.id == sel } }
+                            ?: combined.firstOrNull()?.id
+                        st.copy(
+                            subscriptions = st.subscriptions.map { if (it.id == subId) updatedSub else it },
+                            nodes = combined,
+                            settings = st.settings.copy(selectedServerId = nextSelected),
+                        )
+                    }
+                    _bannerMessage.value = "Подписка «${updatedSub.name}»: загружено ${res.nodes.size} узлов"
+                }.onFailure { err ->
+                    val failedSub = sub.copy(lastError = err.message ?: "Ошибка обновления")
+                    updateState { st ->
+                        st.copy(subscriptions = st.subscriptions.map { if (it.id == subId) failedSub else it })
+                    }
+                    _bannerMessage.value = err.message ?: "Не удалось обновить подписку"
                 }
-                _bannerMessage.value = "Подписка «${updatedSub.name}»: загружено ${res.nodes.size} узлов"
-            }.onFailure { err ->
-                val failedSub = sub.copy(lastError = err.message ?: "Ошибка обновления")
-                updateState { st ->
-                    st.copy(subscriptions = st.subscriptions.map { if (it.id == subId) failedSub else it })
+            } finally {
+                if (subsJob === currentJob) {
+                    _updatingSubs.value = false
                 }
-                _bannerMessage.value = err.message ?: "Не удалось обновить подписку"
             }
-            _updatingSubs.value = false
         }
     }
 
@@ -305,48 +349,54 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         if (subs.isEmpty()) return
         subsJob?.cancel()
         subsJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
             _updatingSubs.value = true
-            for (sub in subs) {
-                val res = withContext(Dispatchers.IO) {
-                    SubscriptionParser.fetchSubscription(sub.url, sub.name)
-                }
-                res.onSuccess { fetched ->
-                    val updatedSub = sub.copy(
-                        name = fetched.title ?: sub.name,
-                        updatedAt = SubscriptionParser.nowLabel(),
-                        nodeCount = fetched.nodes.size,
-                        lastError = null,
-                        isMikanPanel = fetched.isMikanPanel,
-                        mikanConn = fetched.mikanConn,
-                        updateIntervalHours = fetched.updateIntervalHours,
-                        usedBytes = fetched.usedBytes,
-                        totalBytes = fetched.totalBytes,
-                        expireTs = fetched.expireTs,
-                        webPageUrl = fetched.webPageUrl,
-                    )
-                    val newNodes = fetched.nodes.map { it.copy(subId = sub.id, group = updatedSub.name) }
-                    updateState { st ->
-                        val delays = st.nodes.associate { it.id to it.delayMs }
-                        val merged = newNodes.map { it.copy(delayMs = delays[it.id]) }
-                        val others = st.nodes.filterNot { it.subId == sub.id }
-                        val combined = others + merged
-                        val nextSelected = st.settings.selectedServerId
-                            ?.takeIf { sel -> combined.any { it.id == sel } }
-                            ?: combined.firstOrNull()?.id
-                        st.copy(
-                            subscriptions = st.subscriptions.map { if (it.id == sub.id) updatedSub else it },
-                            nodes = combined,
-                            settings = st.settings.copy(selectedServerId = nextSelected),
+            try {
+                for (sub in subs) {
+                    val res = withContext(Dispatchers.IO) {
+                        SubscriptionParser.fetchSubscription(sub.url, sub.name)
+                    }
+                    res.onSuccess { fetched ->
+                        val updatedSub = sub.copy(
+                            name = fetched.title ?: sub.name,
+                            updatedAt = SubscriptionParser.nowLabel(),
+                            nodeCount = fetched.nodes.size,
+                            lastError = null,
+                            isMikanPanel = fetched.isMikanPanel,
+                            mikanConn = fetched.mikanConn,
+                            updateIntervalHours = fetched.updateIntervalHours,
+                            usedBytes = fetched.usedBytes,
+                            totalBytes = fetched.totalBytes,
+                            expireTs = fetched.expireTs,
+                            webPageUrl = fetched.webPageUrl,
                         )
+                        val newNodes = fetched.nodes.map { it.copy(subId = sub.id, group = updatedSub.name) }
+                        updateState { st ->
+                            val delays = st.nodes.associate { it.id to it.delayMs }
+                            val merged = newNodes.map { it.copy(delayMs = delays[it.id]) }
+                            val others = st.nodes.filterNot { it.subId == sub.id }
+                            val combined = others + merged
+                            val nextSelected = st.settings.selectedServerId
+                                ?.takeIf { sel -> combined.any { it.id == sel } }
+                                ?: combined.firstOrNull()?.id
+                            st.copy(
+                                subscriptions = st.subscriptions.map { if (it.id == sub.id) updatedSub else it },
+                                nodes = combined,
+                                settings = st.settings.copy(selectedServerId = nextSelected),
+                            )
+                        }
+                    }.onFailure { err ->
+                        val failedSub = sub.copy(lastError = err.message ?: "Ошибка обновления")
+                        updateState { st ->
+                            st.copy(subscriptions = st.subscriptions.map { if (it.id == sub.id) failedSub else it })
+                        }
                     }
-                }.onFailure { err ->
-                    val failedSub = sub.copy(lastError = err.message ?: "Ошибка обновления")
-                    updateState { st ->
-                        st.copy(subscriptions = st.subscriptions.map { if (it.id == sub.id) failedSub else it })
-                    }
+                }
+            } finally {
+                if (subsJob === currentJob) {
+                    _updatingSubs.value = false
                 }
             }
-            _updatingSubs.value = false
         }
     }
 
@@ -373,44 +423,50 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             addSubscription("", trimmed)
             return
         }
-        val parsed = SubscriptionParser.parsePayload(trimmed, "Импорт")
-        if (parsed.isEmpty()) {
-            _bannerMessage.value = "Не удалось распознать серверы в тексте (проверьте формат URI/YAML/JSON/Base64)"
-            return
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                SubscriptionParser.parsePayload(trimmed, "Импорт")
+            }
+            if (parsed.isEmpty()) {
+                _bannerMessage.value = "Не удалось распознать серверы в тексте (проверьте формат URI/YAML/JSON/Base64)"
+                return@launch
+            }
+            updateState { st ->
+                val existingIds = st.nodes.map { it.id }.toSet()
+                val added = parsed.filterNot { it.id in existingIds }
+                val combined = st.nodes + added
+                val nextSelected = st.settings.selectedServerId ?: combined.firstOrNull()?.id
+                st.copy(
+                    nodes = combined,
+                    settings = st.settings.copy(selectedServerId = nextSelected),
+                )
+            }
+            _bannerMessage.value = "Импортировано серверов: ${parsed.size}"
         }
-        updateState { st ->
-            val existingIds = st.nodes.map { it.id }.toSet()
-            val added = parsed.filterNot { it.id in existingIds }
-            val combined = st.nodes + added
-            val nextSelected = st.settings.selectedServerId ?: combined.firstOrNull()?.id
-            st.copy(
-                nodes = combined,
-                settings = st.settings.copy(selectedServerId = nextSelected),
-            )
-        }
-        _bannerMessage.value = "Импортировано серверов: ${parsed.size}"
     }
 
     fun testAllDelays() {
-        val nodes = _storedState.value.nodes
+        val snapshot = _storedState.value
+        val nodes = snapshot.nodes
         if (nodes.isEmpty()) return
         pingJob?.cancel()
         pingJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
             _testingDelays.value = true
             try {
                 if (runtimeState.value.connectionState == ConnectionState.Connected) {
-                    val selected = _storedState.value.nodes.firstOrNull {
-                        it.id == _storedState.value.settings.selectedServerId
-                    } ?: nodes.first()
-                    val built = CitrusConfigBuilder.buildConfig(
-                        selected = selected,
-                        allNodes = nodes,
-                        routing = _storedState.value.settings.routingMode,
-                        ipv6 = _storedState.value.settings.ipv6Enabled,
-                        bypassLan = _storedState.value.settings.bypassLan,
-                    )
-                    val nameToId = built.nodeIdToProxyName.entries.associate { (id, name) -> name to id }
                     withContext(Dispatchers.IO) {
+                        val selected = nodes.firstOrNull {
+                            it.id == snapshot.settings.selectedServerId
+                        } ?: nodes.first()
+                        val built = CitrusConfigBuilder.buildConfig(
+                            selected = selected,
+                            allNodes = nodes,
+                            routing = snapshot.settings.routingMode,
+                            ipv6 = snapshot.settings.ipv6Enabled,
+                            bypassLan = snapshot.settings.bypassLan,
+                        )
+                        val nameToId = built.nodeIdToProxyName.entries.associate { (id, name) -> name to id }
                         runCatching {
                             CitrusEngine.healthCheckGroup("PROXY") { proxyName, delayMs ->
                                 val id = nameToId[proxyName] ?: return@healthCheckGroup
@@ -436,8 +492,14 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } finally {
-                _testingDelays.value = false
-                repo.saveState(_storedState.value)
+                if (pingJob === currentJob) {
+                    _testingDelays.value = false
+                }
+                withContext(Dispatchers.IO) {
+                    persistMutex.withLock {
+                        repo.saveState(_storedState.value)
+                    }
+                }
             }
         }
     }
@@ -452,17 +514,23 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun updateGeoDatabases() {
         geoJob?.cancel()
         geoJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
             _updatingGeo.value = true
-            val res = withContext(Dispatchers.IO) {
-                GeoDatabaseManager.downloadLatestGeoDatabases(getApplication())
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    GeoDatabaseManager.downloadLatestGeoDatabases(getApplication())
+                }
+                res.onSuccess { status ->
+                    _geoStatus.value = status
+                    _bannerMessage.value = "GeoIP и GeoSite базы успешно обновлены"
+                }.onFailure { err ->
+                    _bannerMessage.value = "Ошибка обновления Geo-баз: ${err.message}"
+                }
+            } finally {
+                if (geoJob === currentJob) {
+                    _updatingGeo.value = false
+                }
             }
-            res.onSuccess { status ->
-                _geoStatus.value = status
-                _bannerMessage.value = "GeoIP и GeoSite базы успешно обновлены"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка обновления Geo-баз: ${err.message}"
-            }
-            _updatingGeo.value = false
         }
     }
 
@@ -601,12 +669,10 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = null,
                 )
             }
-            val res = runCatching {
-                PulseEngine.runSample("Прямой канал", isBaseline = true) { pct, step ->
+            try {
+                val sample = PulseEngine.runSample("Прямой канал", isBaseline = true) { pct, step ->
                     _pulseState.update { it.copy(progressPct = pct, currentStep = step) }
                 }
-            }
-            res.onSuccess { sample ->
                 _pulseState.update { cur ->
                     val updatedVerdict = cur.active?.let { act ->
                         PulseEngine.computeVerdict(sample, act, _storedState.value.settings.routingMode)
@@ -619,7 +685,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         currentStep = "Эталонный профиль обновлён",
                     )
                 }
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Throwable) {
                 _pulseState.update {
                     it.copy(
                         stage = PulseStage.ERROR,
@@ -654,12 +722,10 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = null,
                 )
             }
-            val res = runCatching {
-                PulseEngine.runSample(modeLabel, isBaseline = false) { pct, step ->
+            try {
+                val sample = PulseEngine.runSample(modeLabel, isBaseline = false) { pct, step ->
                     _pulseState.update { it.copy(progressPct = pct, currentStep = step) }
                 }
-            }
-            res.onSuccess { sample ->
                 _pulseState.update { cur ->
                     val verdict = PulseEngine.computeVerdict(
                         cur.baseline,
@@ -674,7 +740,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         currentStep = "Диагностика завершена",
                     )
                 }
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Throwable) {
                 _pulseState.update {
                     it.copy(
                         stage = PulseStage.ERROR,

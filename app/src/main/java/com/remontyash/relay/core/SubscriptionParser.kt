@@ -58,7 +58,7 @@ object SubscriptionParser {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -72,7 +72,7 @@ object SubscriptionParser {
 
         val attempts = listOf(
             "Mikan/1.0" to true,
-            AppBrand.userAgent("2.1.2") to false,
+            AppBrand.userAgent(AppBrand.RELEASE_VERSION) to false,
         )
 
         var lastError = "Не удалось загрузить подписку"
@@ -87,7 +87,7 @@ object SubscriptionParser {
                         .header("X-Mikan-App", "kabosu/0.2.1-beta.1")
                         .header("X-Mikan-Features", "groups, conn")
                         .header("x-device-os", "android")
-                        .header("x-app-version", "2.1.2")
+                        .header("x-app-version", AppBrand.RELEASE_VERSION)
                 }
                 httpClient.newCall(builder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) {
@@ -365,11 +365,14 @@ object SubscriptionParser {
         flushItem()
     }
 
-    private fun parseYamlScalar(raw: String): JsonElement {
+    private const val MAX_YAML_SCALAR_DEPTH = 8
+
+    private fun parseYamlScalar(raw: String, depth: Int = 0): JsonElement {
         val clean = raw.trim()
-        if (clean.startsWith("[") && clean.endsWith("]") && clean.length >= 2) {
+        if (depth < MAX_YAML_SCALAR_DEPTH && clean.startsWith("[") && clean.endsWith("]") && clean.length >= 2) {
             val inner = clean.substring(1, clean.length - 1)
-            val items = inner.split(",").map { it.trim() }.filter { it.isNotEmpty() }.map(::parseYamlScalar)
+            val items = inner.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                .map { parseYamlScalar(it, depth + 1) }
             return JsonArray(items)
         }
         if (clean.startsWith("{") && clean.endsWith("}")) {

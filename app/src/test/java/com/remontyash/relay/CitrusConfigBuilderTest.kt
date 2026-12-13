@@ -40,13 +40,33 @@ class CitrusConfigBuilderTest {
         )!!
         val global = CitrusConfigBuilder.buildConfig(node, listOf(node), RoutingMode.GLOBAL)
         assertFalse(global.yaml.contains("GEOSITE,category-ru"))
+        assertFalse(global.yaml.contains("geosite:category-ru"))
+        assertFalse(global.yaml.contains("fallback:"))
         assertTrue(global.yaml.contains("MATCH,PROXY"))
 
         val onlyRu = CitrusConfigBuilder.buildConfig(node, listOf(node), RoutingMode.ONLY_RU)
         assertTrue(onlyRu.yaml.contains("GEOSITE,category-ru,PROXY"))
+        assertFalse(onlyRu.yaml.contains("\"geosite:category-ru\":"))
         assertTrue(onlyRu.yaml.contains("GEOIP,RU,PROXY"))
         assertTrue(onlyRu.yaml.contains("MATCH,DIRECT"))
         assertTrue(onlyRu.yaml.contains("\"network\":\"xhttp\""))
         assertTrue(onlyRu.yaml.contains("\"path\":\"/api\""))
+    }
+
+    @Test
+    fun filtersRawProxyAllowlistAndRenamesReservedNames() {
+        val rawNode = SubscriptionParser.parseUri("ss://aes-256-gcm:pw@1.1.1.1:8388#PROXY", "G")!!
+            .copy(
+                name = "PROXY",
+                rawProxyConfigJson = """{"name":"PROXY","type":"ss","server":"1.1.1.1","port":8388,"cipher":"aes-256-gcm","password":"pw","dialer-proxy":"DIRECT","interface-name":"wlan0","routing-mark":99,"plugin":"evil","ca-str":"CERT"}""",
+            )
+        val built = CitrusConfigBuilder.buildConfig(rawNode, listOf(rawNode), RoutingMode.ALL_EXCEPT_RU)
+        assertTrue(built.selectedProxyName == "PROXY #2")
+        assertFalse(built.yaml.contains("dialer-proxy"))
+        assertFalse(built.yaml.contains("interface-name"))
+        assertFalse(built.yaml.contains("routing-mark"))
+        assertFalse(built.yaml.contains("plugin"))
+        assertFalse(built.yaml.contains("ca-str"))
+        assertTrue(built.yaml.contains("\"geosite:category-ru\":"))
     }
 }

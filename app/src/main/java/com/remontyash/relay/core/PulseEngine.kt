@@ -1,21 +1,31 @@
 package com.remontyash.relay.core
 
 import com.remontyash.relay.data.RoutingMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -86,6 +96,7 @@ object PulseEngine {
             .connectTimeout(1500, TimeUnit.MILLISECONDS)
             .readTimeout(2000, TimeUnit.MILLISECONDS)
             .writeTimeout(2000, TimeUnit.MILLISECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -95,9 +106,29 @@ object PulseEngine {
             .connectTimeout(1500, TimeUnit.MILLISECONDS)
             .readTimeout(2500, TimeUnit.MILLISECONDS)
             .writeTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
+
+    private suspend fun OkHttpClient.executeCancellable(request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            })
+        }
 
     suspend fun runSample(
         modeLabel: String,
@@ -134,13 +165,13 @@ object PulseEngine {
         )
     }
 
-    private fun detectGeoIsp(): Pair<String?, String?> {
-        runCatching {
+    private suspend fun detectGeoIsp(): Pair<String?, String?> {
+        try {
             val req = Request.Builder()
                 .url("https://ipwho.is/")
                 .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
                 .build()
-            probeClient.newCall(req).execute().use { resp ->
+            probeClient.executeCancellable(req).use { resp ->
                 if (resp.isSuccessful) {
                     val obj = JSONObject(resp.body?.string().orEmpty())
                     val cc = obj.optString("country_code").trim().uppercase(Locale.ROOT).ifBlank { null }
@@ -152,13 +183,16 @@ object PulseEngine {
                     if (cc != null || isp != null) return cc to isp
                 }
             }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
         }
-        runCatching {
+        try {
             val req = Request.Builder()
                 .url("https://api.ip.sb/geoip")
                 .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
                 .build()
-            probeClient.newCall(req).execute().use { resp ->
+            probeClient.executeCancellable(req).use { resp ->
                 if (resp.isSuccessful) {
                     val obj = JSONObject(resp.body?.string().orEmpty())
                     val cc = obj.optString("country_code").trim().uppercase(Locale.ROOT).ifBlank { null }
@@ -169,6 +203,9 @@ object PulseEngine {
                     return cc to isp
                 }
             }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
         }
         return null to null
     }
@@ -183,17 +220,25 @@ object PulseEngine {
         val url = if (isBaseline && isRu) "https://ya.ru/generate_204" else "https://cp.cloudflare.com/generate_204"
 
         // Discard first cold DNS + TLS handshake so keep-alive probes measure true RTT
-        runCatching {
+        try {
             val warm = Request.Builder().url(url).head().build()
-            probeClient.newCall(warm).execute().use { }
+            probeClient.executeCancellable(warm).use { }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
         }
 
         for (i in 0 until probes) {
+            coroutineContext.ensureActive()
             val start = System.nanoTime()
-            val ok = runCatching {
+            val ok = try {
                 val req = Request.Builder().url(url).head().build()
-                probeClient.newCall(req).execute().use { it.code < 500 }
-            }.getOrDefault(false)
+                probeClient.executeCancellable(req).use { it.code < 500 }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                false
+            }
             if (ok) {
                 val ms = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
                 samples += ms
@@ -216,25 +261,30 @@ object PulseEngine {
         return Triple(avg, jitter, lossPct)
     }
 
-    private fun downloadStreamBytes(url: String, deadlineNs: Long): Long = runCatching {
+    private suspend fun downloadStreamBytes(url: String, deadlineNs: Long): Long = try {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
             .build()
-        speedClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching 0L
-            val stream = resp.body?.byteStream() ?: return@runCatching 0L
+        speedClient.executeCancellable(req).use { resp ->
+            if (!resp.isSuccessful) return 0L
+            val stream = resp.body?.byteStream() ?: return 0L
             val buf = ByteArray(32 * 1024)
             var total = 0L
             val maxBytes = 50L * 1024L * 1024L
             while (System.nanoTime() < deadlineNs && total < maxBytes) {
+                coroutineContext.ensureActive()
                 val n = stream.read(buf)
                 if (n <= 0) break
                 total += n
             }
             total
         }
-    }.getOrDefault(0L)
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: Throwable) {
+        0L
+    }
 
     private suspend fun downloadParallelMbps(urls: List<String>): Double? = coroutineScope {
         for (url in urls) {
@@ -272,17 +322,21 @@ object PulseEngine {
         }
     }
 
-    private fun uploadStreamBytes(url: String, payloadSize: Int): Long = runCatching {
+    private suspend fun uploadStreamBytes(url: String, payloadSize: Int): Long = try {
         val payload = ByteArray(payloadSize) { 'A'.code.toByte() }
         val req = Request.Builder()
             .url(url)
             .post(payload.toRequestBody("application/octet-stream".toMediaType()))
             .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
             .build()
-        speedClient.newCall(req).execute().use { resp ->
+        speedClient.executeCancellable(req).use { resp ->
             if (resp.isSuccessful) payload.size.toLong() else 0L
         }
-    }.getOrDefault(0L)
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: Throwable) {
+        0L
+    }
 
     private suspend fun measureUploadMbps(): Double? = coroutineScope {
         val payloadBytes = 1024 * 1024
@@ -300,11 +354,11 @@ object PulseEngine {
         null
     }
 
-    private fun checkHttpService(id: String, label: String, cat: String, url: String): ServiceCheck {
+    private suspend fun checkHttpService(id: String, label: String, cat: String, url: String): ServiceCheck {
         val start = System.nanoTime()
         return try {
             val req = Request.Builder().url(url).get().build()
-            probeClient.newCall(req).execute().use { resp ->
+            probeClient.executeCancellable(req).use { resp ->
                 val ok = resp.code < 500
                 val ms = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
                 ServiceCheck(
@@ -316,6 +370,8 @@ object PulseEngine {
                     detail = "HTTP ${resp.code}",
                 )
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: Exception) {
             ServiceCheck(
                 id = id,
@@ -340,14 +396,26 @@ object PulseEngine {
         ).awaitAll()
     }
 
-    private fun checkTelegram(): ServiceCheck {
+    private suspend fun checkTelegram(): ServiceCheck {
         val web = checkHttpService("telegram", "Telegram", "global", "https://core.telegram.org/")
         if (web.reachable) return web
+        coroutineContext.ensureActive()
         val start = System.nanoTime()
-        val dcOk = runCatching {
-            Socket().use { s -> s.connect(InetSocketAddress("149.154.167.50", 443), 1500) }
-            true
-        }.getOrDefault(false)
+        val sock = Socket()
+        val dcOk: Boolean = try {
+            suspendCancellableCoroutine { cont ->
+                cont.invokeOnCancellation { runCatching { sock.close() } }
+                try {
+                    sock.use { s -> s.connect(InetSocketAddress("149.154.167.50", 443), 1500) }
+                    if (cont.isActive) cont.resume(true)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+        } catch (c: CancellationException) {
+            runCatching { sock.close() }
+            throw c
+        }
         return if (dcOk) {
             val ms = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
             ServiceCheck("telegram", "Telegram", "global", true, ms, "DC2 TCP ok")
@@ -423,13 +491,24 @@ object PulseEngine {
         }
 
         val ruInRu = baseline?.isRu == true || active.isRu
-        val ruJump = ((avgCatLatency(active, "ru") ?: 0) - (avgCatLatency(baseline, "ru") ?: 0)).coerceAtLeast(0)
-        val ruDirectOk = if (!ruInRu) true else (ruTotal > 0 && ruOk == ruTotal && ruJump <= 120)
+        val baselineRuLatency = avgCatLatency(baseline, "ru")
+        val activeRuLatency = avgCatLatency(active, "ru")
+        val ruJump = if (baselineRuLatency != null && activeRuLatency != null) {
+            (activeRuLatency - baselineRuLatency).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val ruLatencyOk = if (baselineRuLatency != null) {
+            ruJump <= 120
+        } else {
+            (activeRuLatency ?: 0) <= 350
+        }
+        val ruDirectOk = if (!ruInRu) true else (ruTotal > 0 && ruOk == ruTotal && ruLatencyOk)
         val ruScore = if (!ruInRu) {
             1.5
         } else if (ruTotal > 0) {
             val baseRu = 1.5 * (ruOk.toDouble() / ruTotal)
-            if (ruJump > 120) (baseRu - 0.5).coerceAtLeast(0.0) else baseRu
+            if (!ruLatencyOk) (baseRu - 0.5).coerceAtLeast(0.0) else baseRu
         } else 1.5
 
         val score = (((unlockScore + speedScore + latencyScore + ruScore).coerceIn(0.0, 10.0)) * 10.0).roundToInt() / 10.0

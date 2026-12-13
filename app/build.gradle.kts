@@ -25,8 +25,8 @@ android {
         applicationId = "com.remontyash.relay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30002
-        versionName = "3.0.2"
+        versionCode = 30003
+        versionName = "3.0.3"
         setProperty("archivesBaseName", "ASTAT-$versionName")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

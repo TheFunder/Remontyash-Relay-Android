@@ -40,12 +40,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,6 +75,7 @@ data class RelayRuntimeState(
 class RelayVpnService : VpnService() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val runtimeMutex = Mutex()
+    private val coreLock = Any()
 
     private val pendingTunFd = AtomicInteger(-1)
     private val tunActive = AtomicBoolean(false)
@@ -83,6 +87,9 @@ class RelayVpnService : VpnService() {
     private var uidPublishJob: Job? = null
     private var logJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var currentUnderlyingNetwork: Network? = null
 
     private val seenConnTraffic = ConcurrentHashMap<String, Pair<Long, Long>>()
     private val appTotals = ConcurrentHashMap<String, AppAccum>()
@@ -116,9 +123,46 @@ class RelayVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
-            stopSelf(startId)
-            return START_NOT_STICKY
+        if (intent == null || intent.action == SERVICE_INTERFACE) {
+            startForegroundSafe(
+                buildNotification(
+                    title = "Подключение к узлу...",
+                    text = "Запуск Always-On Relay",
+                )
+            )
+            serviceScope.launch(Dispatchers.IO) {
+                val repo = RelayRepository(this@RelayVpnService)
+                val stored = repo.loadState()
+                val selected = stored.nodes.firstOrNull { it.id == stored.settings.selectedServerId }
+                    ?: stored.nodes.firstOrNull()
+                if (selected == null) {
+                    appendLog("WARN", "Always-On Relay: нет доступных узлов в профиле")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                    return@launch
+                }
+                val built = com.remontyash.relay.core.CitrusConfigBuilder.buildConfig(
+                    selected = selected,
+                    allNodes = stored.nodes,
+                    routing = stored.settings.routingMode,
+                    ipv6 = stored.settings.ipv6Enabled,
+                    bypassLan = stored.settings.bypassLan,
+                )
+                val profileDir = repo.writeActiveProfileConfig(built.yaml, built.selectedProxyName)
+                val defaults = repo.readTileParams()
+                val cfg = LaunchConfig(
+                    profileDir = profileDir,
+                    selectedProxyName = built.selectedProxyName,
+                    tunStack = defaults.tunStack,
+                    tunMode = true,
+                    ipv6 = defaults.ipv6Enabled,
+                    bypassLan = defaults.bypassLan,
+                    autoFailover = defaults.autoFailover,
+                    splitConfig = SplitTunnelingConfig(defaults.splitMode, defaults.splitPackages),
+                )
+                launchTunnel(cfg)
+            }
+            return START_STICKY
         }
 
         when (intent.action) {
@@ -131,25 +175,37 @@ class RelayVpnService : VpnService() {
                     )
                 )
                 launchTunnel(cfg)
+                return START_STICKY
             }
             ACTION_STOP -> {
                 stopTunnelAndSelf()
+                return START_NOT_STICKY
             }
             ACTION_SWITCH_PROXY -> {
                 val proxyName = intent.getStringExtra(EXTRA_PROXY_NAME).orEmpty()
                 if (proxyName.isNotBlank()) {
                     serviceScope.launch {
-                        if (CitrusEngine.patchSelector("PROXY", proxyName)) {
-                            CitrusEngine.closeAllConnections()
+                        val switched = synchronized(coreLock) {
+                            if (tunActive.get() && CitrusEngine.patchSelector("PROXY", proxyName)) {
+                                CitrusEngine.closeAllConnections()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (switched) {
                             activeConfig = activeConfig?.copy(selectedProxyName = proxyName)
-                            _runtimeState.value = _runtimeState.value.copy(
-                                activeProxyName = proxyName,
-                                activeDelayMs = null,
-                            )
+                            _runtimeState.update {
+                                it.copy(
+                                    activeProxyName = proxyName,
+                                    activeDelayMs = null,
+                                )
+                            }
                             appendLog("INFO", "Узел переключён на $proxyName")
+                            val snap = _runtimeState.value
                             updateNotification(
                                 title = "Подключено • $proxyName",
-                                text = formatNotificationStats(_runtimeState.value),
+                                text = formatNotificationStats(snap),
                             )
                         }
                     }
@@ -171,11 +227,17 @@ class RelayVpnService : VpnService() {
         failoverJob?.cancel()
         uidPublishJob?.cancel()
         activeJob?.cancel()
-        if (tunActive.get() || pendingTunFd.get() >= 0) {
-            runCatching { teardownCoreLocked() }
-        } else {
-            unregisterNetworkMonitor()
+        synchronized(coreLock) {
+            if (tunActive.get() || pendingTunFd.get() >= 0) {
+                runCatching { teardownCoreLocked() }
+            } else {
+                unregisterNetworkMonitor()
+            }
         }
+        _runtimeState.value = RelayRuntimeState(
+            connectionState = ConnectionState.Disconnected,
+            tunModeActive = true,
+        )
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -215,14 +277,18 @@ class RelayVpnService : VpnService() {
             runtimeMutex.withLock {
                 if (sessionGeneration.get() != startGen) return@withLock
                 try {
-                    _runtimeState.value = _runtimeState.value.copy(
-                        connectionState = ConnectionState.Connecting,
-                        activeProxyName = cfg.selectedProxyName,
-                        tunModeActive = true,
-                    )
+                    _runtimeState.update {
+                        it.copy(
+                            connectionState = ConnectionState.Connecting,
+                            activeProxyName = cfg.selectedProxyName,
+                            tunModeActive = true,
+                        )
+                    }
                     requestTileRefresh()
-                    if (tunActive.get() || pendingTunFd.get() >= 0) {
-                        teardownCoreLocked()
+                    synchronized(coreLock) {
+                        if (tunActive.get() || pendingTunFd.get() >= 0) {
+                            teardownCoreLocked()
+                        }
                     }
 
                     GeoDatabaseManager.ensureBundledGeoDatabases(this@RelayVpnService)
@@ -240,18 +306,20 @@ class RelayVpnService : VpnService() {
                     val gateway = "172.19.0.1/30,fdfe:dcba:9876::1/126"
                     val portal = "172.19.0.2,fdfe:dcba:9876::2"
                     val dns = "0.0.0.0,::"
-                    CitrusEngine.startTun(
-                        fd = fd,
-                        stack = cfg.tunStack,
-                        gateway = gateway,
-                        portal = portal,
-                        dns = dns,
-                        markSocket = ::protect,
-                        querySocketUid = ::queryUid,
-                    )
-                    // Ownership of detached fd passed into Go sing_tun
-                    pendingTunFd.set(-1)
-                    tunActive.set(true)
+                    synchronized(coreLock) {
+                        // Ownership of detached fd passes into Go sing_tun on entry
+                        pendingTunFd.set(-1)
+                        CitrusEngine.startTun(
+                            fd = fd,
+                            stack = cfg.tunStack,
+                            gateway = gateway,
+                            portal = portal,
+                            dns = dns,
+                            markSocket = ::protect,
+                            querySocketUid = ::queryUid,
+                        )
+                        tunActive.set(true)
+                    }
 
                     activeConfig = cfg
                     seenConnTraffic.clear()
@@ -281,14 +349,18 @@ class RelayVpnService : VpnService() {
                     }
                 } catch (c: CancellationException) {
                     withContext(NonCancellable) {
-                        closePendingTunFdIfUnowned()
+                        synchronized(coreLock) {
+                            closePendingTunFdIfUnowned()
+                        }
                     }
                     throw c
                 } catch (t: Throwable) {
                     val msg = t.message ?: "Не удалось запустить ядро Citrus"
                     appendLog("ERROR", "Ошибка запуска ядра: $msg")
                     withContext(NonCancellable) {
-                        teardownCoreLocked()
+                        synchronized(coreLock) {
+                            teardownCoreLocked()
+                        }
                     }
                     if (sessionGeneration.get() == startGen) {
                         _runtimeState.value = RelayRuntimeState(
@@ -317,10 +389,6 @@ class RelayVpnService : VpnService() {
             .addAddress("fdfe:dcba:9876::1", 126)
             .addRoute("::", 0)
             .addDnsServer("fdfe:dcba:9876::2")
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-        }
 
         builder.setConfigureIntent(
             PendingIntent.getActivity(
@@ -377,40 +445,62 @@ class RelayVpnService : VpnService() {
         }
     }
 
+    private fun formatDnsServers(addresses: List<InetAddress>): List<String> =
+        addresses.mapNotNull { addr ->
+            val raw = addr.hostAddress?.substringBefore('%')?.trim().orEmpty()
+            if (raw.isEmpty()) return@mapNotNull null
+            if (addr is Inet6Address || raw.contains(':')) "[$raw]:53" else "$raw:53"
+        }
+
     private fun registerNetworkMonitor() {
         unregisterNetworkMonitor()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val req = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                val dns = linkProperties.dnsServers.mapNotNull { it.hostAddress }.map { "$it:53" }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                }
+                val dns = formatDnsServers(linkProperties.dnsServers)
                 if (dns.isNotEmpty()) {
                     CitrusEngine.notifyDnsChanged(dns)
                 }
             }
 
             override fun onAvailable(network: Network) {
+                val prev = currentUnderlyingNetwork
+                currentUnderlyingNetwork = network
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                }
+                if (prev != null && prev != network) {
+                    CitrusEngine.closeAllConnections()
+                }
                 val dns = runCatching {
-                    cm.getLinkProperties(network)?.dnsServers
-                        ?.mapNotNull { it.hostAddress }
-                        ?.map { "$it:53" }
-                        .orEmpty()
+                    formatDnsServers(cm.getLinkProperties(network)?.dnsServers.orEmpty())
                 }.getOrDefault(emptyList())
                 if (dns.isNotEmpty()) {
                     CitrusEngine.notifyDnsChanged(dns)
                 }
             }
+
+            override fun onLost(network: Network) {
+                if (currentUnderlyingNetwork == network) {
+                    currentUnderlyingNetwork = null
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                        runCatching { setUnderlyingNetworks(null) }
+                    }
+                    CitrusEngine.closeAllConnections()
+                }
+            }
         }
         runCatching {
-            cm.registerNetworkCallback(req, cb)
+            cm.registerDefaultNetworkCallback(cb)
             networkCallback = cb
         }
     }
 
     private fun unregisterNetworkMonitor() {
+        currentUnderlyingNetwork = null
         val cb = networkCallback ?: return
         networkCallback = null
         runCatching {
@@ -476,17 +566,23 @@ class RelayVpnService : VpnService() {
                         _runtimeState.value.appTrafficRows
                     }
 
-                    val current = _runtimeState.value
-                    val next = current.copy(
-                        downloadBps = now.downloadBytes,
-                        uploadBps = now.uploadBytes,
-                        sessionDownBytes = total.downloadBytes,
-                        sessionUpBytes = total.uploadBytes,
-                        appTrafficRows = rows,
-                    )
-                    _runtimeState.value = next
+                    var updatedSnap: RelayRuntimeState? = null
+                    _runtimeState.update { current ->
+                        if (current.connectionState != ConnectionState.Connected) {
+                            current
+                        } else {
+                            current.copy(
+                                downloadBps = now.downloadBytes,
+                                uploadBps = now.uploadBytes,
+                                sessionDownBytes = total.downloadBytes,
+                                sessionUpBytes = total.uploadBytes,
+                                appTrafficRows = rows,
+                            ).also { updatedSnap = it }
+                        }
+                    }
 
-                    if (tick % 2 == 0) {
+                    val next = updatedSnap
+                    if (next != null && tick % 2 == 0) {
                         updateNotification(
                             title = "Подключено • ${next.activeProxyName}",
                             text = formatNotificationStats(next),
@@ -513,7 +609,7 @@ class RelayVpnService : VpnService() {
 
                     if (delayMs != null && delayMs > 0) {
                         consecutiveFails = 0
-                        _runtimeState.value = _runtimeState.value.copy(activeDelayMs = delayMs)
+                        _runtimeState.update { it.copy(activeDelayMs = delayMs) }
                     } else {
                         consecutiveFails++
                         appendLog("WARN", "Автопинг $proxy: нет ответа ($consecutiveFails/3)")
@@ -543,10 +639,12 @@ class RelayVpnService : VpnService() {
         if (best != null && CitrusEngine.patchSelector("PROXY", best.first)) {
             CitrusEngine.closeAllConnections()
             activeConfig = activeConfig?.copy(selectedProxyName = best.first)
-            _runtimeState.value = _runtimeState.value.copy(
-                activeProxyName = best.first,
-                activeDelayMs = best.second,
-            )
+            _runtimeState.update {
+                it.copy(
+                    activeProxyName = best.first,
+                    activeDelayMs = best.second,
+                )
+            }
             appendLog("INFO", "Автопереключение failover -> ${best.first} (${best.second} мс)")
             updateNotification(
                 title = "Подключено • ${best.first}",
@@ -573,11 +671,13 @@ class RelayVpnService : VpnService() {
 
     private fun stopTunnelAndSelf() {
         val stopGen = sessionGeneration.incrementAndGet()
-        _runtimeState.value = _runtimeState.value.copy(
-            connectionState = ConnectionState.Disconnecting,
-            downloadBps = 0L,
-            uploadBps = 0L,
-        )
+        _runtimeState.update {
+            it.copy(
+                connectionState = ConnectionState.Disconnecting,
+                downloadBps = 0L,
+                uploadBps = 0L,
+            )
+        }
         requestTileRefresh()
 
         telemetryJob?.cancel()
@@ -588,7 +688,9 @@ class RelayVpnService : VpnService() {
         serviceScope.launch(Dispatchers.IO) {
             runtimeMutex.withLock {
                 withContext(NonCancellable) {
-                    teardownCoreLocked()
+                    synchronized(coreLock) {
+                        teardownCoreLocked()
+                    }
                     if (sessionGeneration.get() == stopGen) {
                         _runtimeState.value = RelayRuntimeState(
                             connectionState = ConnectionState.Disconnected,
@@ -734,7 +836,7 @@ class RelayVpnService : VpnService() {
             val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
             val clean = com.remontyash.relay.core.LogSanitizer.redact(message)
             val entry = LogEntry(stamp, level, clean)
-            _logs.value = (_logs.value + entry).takeLast(MAX_LOG_ENTRIES)
+            _logs.update { (it + entry).takeLast(MAX_LOG_ENTRIES) }
         }
 
         fun clearLogs() {

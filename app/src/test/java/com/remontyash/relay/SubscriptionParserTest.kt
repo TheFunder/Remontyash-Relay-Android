@@ -116,4 +116,20 @@ class SubscriptionParserTest {
         assertNull(sbNodes[0].rawProxyConfigJson)
         assertTrue(sbNodes[0].tls)
     }
+
+    @Test
+    fun rejectsDeeplyNestedYamlBracketsWithoutStackOverflow() {
+        val nested = "[".repeat(2000) + "h2" + "]".repeat(2000)
+        val yaml = """
+            proxies:
+              - name: "Deep"
+                type: vless
+                server: ex.com
+                port: 443
+                uuid: 11111111-2222-3333-4444-555555555555
+                alpn: $nested
+        """.trimIndent()
+        val nodes = SubscriptionParser.parsePayload(yaml, "Deep")
+        assertEquals(1, nodes.size)
+    }
 }

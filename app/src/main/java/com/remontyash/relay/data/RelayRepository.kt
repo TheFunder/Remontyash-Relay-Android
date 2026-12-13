@@ -69,7 +69,7 @@ class RelayRepository(context: Context) {
             .putString(KEY_PROFILE_DIR, profileDir.absolutePath)
             .putString(KEY_SELECTED_PROXY_NAME, selectedProxyName)
             .putBoolean(KEY_HAS_PROFILE, configYaml.isNotBlank())
-            .commit()
+            .apply()
         return profileDir
     }
 

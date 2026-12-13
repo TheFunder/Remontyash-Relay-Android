@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
             val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
             val snowResetToken by viewModel.snowResetToken.collectAsStateWithLifecycle()
             val pendingVpnPerm by viewModel.pendingVpnPermission.collectAsStateWithLifecycle()
-            val logs by viewModel.logs.collectAsStateWithLifecycle()
+            val stateLoaded by viewModel.stateLoaded.collectAsStateWithLifecycle()
             val pulseState by viewModel.pulseState.collectAsStateWithLifecycle()
 
             val vpnPermLauncher = rememberLauncherForActivityResult(
@@ -126,7 +126,9 @@ class MainActivity : ComponentActivity() {
                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
-                if (stored.settings.autoConnectOnLaunch && stored.nodes.isNotEmpty()) {
+            }
+            LaunchedEffect(stateLoaded) {
+                if (stateLoaded && stored.settings.autoConnectOnLaunch && stored.nodes.isNotEmpty()) {
                     viewModel.connectSelected()
                 }
             }
@@ -252,7 +254,7 @@ class MainActivity : ComponentActivity() {
                                 geoStatus = geoStatus,
                                 updatingGeo = updatingGeo,
                                 coreVersion = viewModel.coreVersion,
-                                logs = logs,
+                                logsFlow = viewModel.logs,
                                 onSetDarkMode = { viewModel.setDarkMode(it) },
                                 onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
                                 onSetBackdropIntensity = { viewModel.setBackdropIntensity(it) },
@@ -313,8 +315,8 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                val showOnboarding = stored.settings.lastSeenVersion == null && !onboardingDismissed
-                val showWhatsNew = !showOnboarding &&
+                val showOnboarding = stateLoaded && stored.settings.lastSeenVersion == null && !onboardingDismissed
+                val showWhatsNew = stateLoaded && !showOnboarding &&
                     isVersionBefore300(stored.settings.lastSeenVersion) &&
                     !whatsNewDismissed
 
@@ -363,7 +365,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                val updateState by AppUpdater.state.collectAsState()
+                val updateState by AppUpdater.state.collectAsStateWithLifecycle()
                 UpdateDialog(updateState)
             }
         }

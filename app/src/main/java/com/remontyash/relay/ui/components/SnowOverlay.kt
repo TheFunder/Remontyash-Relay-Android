@@ -70,8 +70,8 @@ private class SnowSimulation {
     val drifts = FloatArray(DRIFT_BINS)
     val flakes = Array(POOL_SIZE) { i ->
         val layer = when {
-            i < 70 -> SnowLayer.FAR
-            i < 130 -> SnowLayer.MID
+            i < 45 -> SnowLayer.FAR
+            i < 80 -> SnowLayer.MID
             else -> SnowLayer.NEAR
         }
         spawnFlake(layer, 700f).apply {
@@ -288,6 +288,15 @@ fun SnowOverlay(
     }
 
     val driftPath = remember { Path() }
+    val brushCache = remember {
+        object {
+            var height = -1f
+            var maxRender = -1f
+            var dark = true
+            var backBrush: Brush? = null
+            var crestBrush: Brush? = null
+        }
+    }
 
     Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
         dims[0] = size.width
@@ -360,10 +369,29 @@ fun SnowOverlay(
         for (h in sim.drifts) if (h > maxH) maxH = h
         if (maxH >= 0.5f) {
             val maxRender = min(height * 0.16f, MAX_DRIFT_DP * density)
-            val backTop = if (dark) Color(0x5EA8CCF2) else Color(0x7DC6DEFA)
-            val backBottom = if (dark) Color(0x876E94C4) else Color(0x9CACCCEE)
-            val crestTop = if (dark) Color(0xE0F4F9FF) else Color(0xEDF0F7FF)
-            val crestBottom = if (dark) Color(0xD1CCDEF2) else Color(0xDBECF5FF)
+            if (brushCache.backBrush == null ||
+                brushCache.height != height ||
+                brushCache.maxRender != maxRender ||
+                brushCache.dark != dark
+            ) {
+                val backTop = if (dark) Color(0x5EA8CCF2) else Color(0x7DC6DEFA)
+                val backBottom = if (dark) Color(0x876E94C4) else Color(0x9CACCCEE)
+                val crestTop = if (dark) Color(0xE0F4F9FF) else Color(0xEDF0F7FF)
+                val crestBottom = if (dark) Color(0xD1CCDEF2) else Color(0xDBECF5FF)
+                brushCache.height = height
+                brushCache.maxRender = maxRender
+                brushCache.dark = dark
+                brushCache.backBrush = Brush.verticalGradient(
+                    colors = listOf(backTop, backBottom),
+                    startY = height - maxRender,
+                    endY = height,
+                )
+                brushCache.crestBrush = Brush.verticalGradient(
+                    colors = listOf(crestTop, crestBottom),
+                    startY = height - maxRender,
+                    endY = height,
+                )
+            }
 
             driftPath.rewind()
             driftPath.moveTo(0f, height)
@@ -377,11 +405,7 @@ fun SnowOverlay(
             driftPath.close()
             drawPath(
                 path = driftPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(backTop, backBottom),
-                    startY = height - maxRender,
-                    endY = height,
-                ),
+                brush = brushCache.backBrush!!,
             )
 
             driftPath.rewind()
@@ -398,11 +422,7 @@ fun SnowOverlay(
             driftPath.close()
             drawPath(
                 path = driftPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(crestTop, crestBottom),
-                    startY = height - maxRender,
-                    endY = height,
-                ),
+                brush = brushCache.crestBrush!!,
             )
         }
     }
