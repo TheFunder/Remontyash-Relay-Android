@@ -25,17 +25,22 @@ class AppUpdaterVersionTest {
     fun validatesReleaseAssetUrls() {
         assertTrue(
             AppUpdater.isAllowedReleaseAssetUrl(
+                "https://github.com/TheFunder/ASTAT-Android/releases/download/v3.3.2/ASTAT-3.3.2-release.apk"
+            )
+        )
+        assertTrue(
+            AppUpdater.isAllowedReleaseAssetUrl(
                 "https://github.com/TheFunder/Remontyash-Relay-Android/releases/download/v3.0.3/ASTAT-3.0.3-release.apk"
             )
         )
         assertFalse(
             AppUpdater.isAllowedReleaseAssetUrl(
-                "http://github.com/TheFunder/Remontyash-Relay-Android/releases/download/v3.0.3/app.apk"
+                "http://github.com/TheFunder/ASTAT-Android/releases/download/v3.3.2/app.apk"
             )
         )
         assertFalse(
             AppUpdater.isAllowedReleaseAssetUrl(
-                "https://attacker.invalid/ASTAT-3.0.3-release.apk"
+                "https://attacker.invalid/ASTAT-3.3.2-release.apk"
             )
         )
     }

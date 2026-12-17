@@ -54,8 +54,10 @@ fun isNewerVersion(remote: String, local: String): Boolean {
  */
 object AppUpdater {
     private const val LATEST_URL = com.remontyash.relay.core.AppBrand.UPDATE_LATEST_URL
-    private const val ALLOWED_RELEASE_PREFIX =
-        "https://github.com/TheFunder/Remontyash-Relay-Android/releases/download/"
+    private val ALLOWED_RELEASE_PREFIXES = listOf(
+        "https://github.com/${com.remontyash.relay.core.AppBrand.GITHUB_REPO}/releases/download/",
+        "https://github.com/${com.remontyash.relay.core.AppBrand.LEGACY_GITHUB_REPO}/releases/download/",
+    )
     const val ACTION_INSTALL_RESULT = "com.remontyash.relay.UPDATE_INSTALL_RESULT"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -69,7 +71,7 @@ object AppUpdater {
     private var lastUpdateInfo: UpdateInfo? = null
 
     internal fun isAllowedReleaseAssetUrl(url: String): Boolean =
-        url.startsWith(ALLOWED_RELEASE_PREFIX) && !url.contains("..")
+        !url.contains("..") && ALLOWED_RELEASE_PREFIXES.any { url.startsWith(it) }
 
     private val client by lazy {
         OkHttpClient.Builder()
@@ -150,19 +152,25 @@ object AppUpdater {
             val json = JSONObject(resp.body?.string().orEmpty())
             val tag = json.optString("tag_name")
             val assets = json.optJSONArray("assets") ?: return null
+            val candidates = mutableListOf<Pair<String, UpdateInfo>>()
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
+                val name = a.optString("name")
                 val downloadUrl = a.optString("browser_download_url")
-                if (a.optString("name").endsWith(".apk", ignoreCase = true) &&
+                if (name.endsWith(".apk", ignoreCase = true) &&
                     isAllowedReleaseAssetUrl(downloadUrl)
                 ) {
-                    return UpdateInfo(
+                    candidates += name to UpdateInfo(
                         version = tag.removePrefix("v"),
                         url = downloadUrl,
                         size = a.optLong("size", -1L),
                     )
                 }
             }
+            return (
+                candidates.firstOrNull { (name, _) -> name.startsWith("ASTAT-", ignoreCase = true) }
+                    ?: candidates.firstOrNull()
+                )?.second
         }
         return null
     }
