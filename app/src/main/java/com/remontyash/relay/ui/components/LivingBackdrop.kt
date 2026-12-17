@@ -107,7 +107,7 @@ fun GlassSculptureBackdrop(
     val midCol by animateColorAsState(targetPalette.orbMid, AstatMotion.themeMorph(), label = "gb_mid")
     val crownCol by animateColorAsState(targetPalette.orbCrown, AstatMotion.themeMorph(), label = "gb_crown")
     val bloomCol by animateColorAsState(targetPalette.orbBloom, AstatMotion.themeMorph(), label = "gb_bloom")
-    val connBlend by animateFloatAsState(if (connected) 1f else 0f, tween(420), label = "gb_conn")
+    val connBlend by animateFloatAsState(if (connected) 1f else 0f, tween(680), label = "gb_conn")
     val darkBlend by animateFloatAsState(if (dark) 1f else 0f, AstatMotion.themeMorph(), label = "gb_dark")
     val shapeSeed by animateFloatAsState(targetPalette.shapeSeed, AstatMotion.themeMorph(), label = "gb_seed")
     val intensityBlend by animateFloatAsState(
@@ -126,6 +126,7 @@ fun GlassSculptureBackdrop(
     }
 
     val currentSpeed by rememberUpdatedState(speed)
+    val currentConnected by rememberUpdatedState(connected)
     LaunchedEffect(lifecycleOwner, graphicsQuality) {
         if (graphicsQuality == GraphicsQuality.LITE) {
             return@LaunchedEffect
@@ -139,8 +140,9 @@ fun GlassSculptureBackdrop(
                 val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
                 lastNs = nowNs
                 val speedFactor = currentSpeed.coerceIn(0, 250) / 100f
+                val connMult = if (currentConnected) 1.12f else 1.0f
                 if (speedFactor > 0.001f) {
-                    backdropState.animClock = (backdropState.animClock + dt * speedFactor) % 100000f
+                    backdropState.animClock = (backdropState.animClock + dt * speedFactor * connMult) % 100000f
                 }
             }
         }
@@ -291,7 +293,7 @@ private fun DrawScope.drawCanvasSculpture(
     val w = max(size.width, 1f)
     val h = max(size.height, 1f)
     val minDim = min(w, h)
-    val t = timeSec * (1.05f + 0.35f * connectedBlend)
+    val t = timeSec
     val spread = if (diffused) 1.42f else 1.0f
     val presence = (0.48f + 0.64f * intensityBlend).coerceIn(0.35f, 1.15f)
     val lightCap = if (dark) 1f else 0.78f
@@ -312,7 +314,7 @@ private fun DrawScope.drawCanvasSculpture(
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                palette.orbCrown.copy(alpha = ((0.38f + 0.12f * connectedBlend) * presence * lightCap).coerceIn(0f, 0.85f)),
+                palette.orbCrown.copy(alpha = ((0.38f + 0.05f * connectedBlend) * presence * lightCap).coerceIn(0f, 0.85f)),
                 palette.orbMid.copy(alpha = (0.16f * presence * lightCap).coerceIn(0f, 0.5f)),
                 Color.Transparent,
             ),
@@ -368,7 +370,7 @@ private fun DrawScope.drawCanvasSculpture(
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                palette.orbMid.copy(alpha = ((0.76f + 0.10f * connectedBlend) * presence * lightCap).coerceIn(0f, 0.90f)),
+                palette.orbMid.copy(alpha = ((0.76f + 0.05f * connectedBlend) * presence * lightCap).coerceIn(0f, 0.90f)),
                 palette.orbMid.copy(alpha = (0.28f * presence * lightCap).coerceIn(0f, 0.5f)),
                 Color.Transparent,
             ),
@@ -388,7 +390,7 @@ private fun DrawScope.drawCanvasSculpture(
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                palette.orbBloom.copy(alpha = ((0.64f + 0.14f * connectedBlend) * presence).coerceIn(0f, 0.92f)),
+                palette.orbBloom.copy(alpha = ((0.64f + 0.06f * connectedBlend) * presence).coerceIn(0f, 0.92f)),
                 palette.orbCrown.copy(alpha = (0.46f * presence * lightCap).coerceIn(0f, 0.75f)),
                 Color.Transparent,
             ),
@@ -406,7 +408,7 @@ private fun DrawScope.drawCanvasSculpture(
         val maxRad = hypot(w, h) * 0.88f
         val bloomRadius = minDim * 0.16f + rp.pow(0.68f) * maxRad
         val env = ((rp / 0.12f).coerceIn(0f, 1f) * (1f - rp).pow(1.45f)).coerceIn(0f, 1f)
-        val alpha = env * (if (dark) 0.24f else 0.18f)
+        val alpha = env * (if (dark) 0.09f else 0.06f)
         if (alpha > 0.004f) {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -456,10 +458,10 @@ half4 main(float2 fragCoord) {
     float2 uv = fragCoord / res;
     float minDim = max(min(res.x, res.y), 1.0);
     float2 aspectScale = res / minDim;
-    float t = uTime * (1.05 + 0.35 * uConnected);
+    float t = uTime;
     float presence = clamp(0.48 + 0.66 * uIntensity, 0.35, 1.15);
 
-    // Velvet luminous wash on connection (no sharp double rings or white flash)
+    // Velvet luminous wash on connection (gentle and non-blinding)
     float bloomWash = 0.0;
     float2 waveDir = float2(0.0, 1.0);
     if (uRippleProg > 0.001 && uRippleProg < 0.999) {
@@ -469,13 +471,13 @@ half4 main(float2 fragCoord) {
         waveDir = dist > 0.0001 ? diff / dist : float2(0.0, 1.0);
         float maxRad = length(aspectScale) * 0.95;
         float centerRad = pow(max(uRippleProg, 0.0001), 0.72) * maxRad * 0.72;
-        float sigma = mix(0.14, 0.34, uRippleProg);
-        float fade = smoothstep(0.0, 0.12, uRippleProg) * pow(1.0 - smoothstep(0.10, 1.0, uRippleProg), 1.4);
+        float sigma = mix(0.16, 0.36, uRippleProg);
+        float fade = smoothstep(0.0, 0.16, uRippleProg) * pow(1.0 - smoothstep(0.12, 1.0, uRippleProg), 1.5);
         bloomWash = exp(-((dist - centerRad) * (dist - centerRad)) / (2.0 * sigma * sigma)) * fade;
     }
 
     float2 p = (uv - float2(0.50, 0.46)) * aspectScale;
-    p -= waveDir * (bloomWash * 0.012);
+    p -= waveDir * (bloomWash * 0.006);
     float2 warp = float2(
         0.085 * sin(p.y * 2.1 + t * 0.67 + uShapeSeed) + 0.045 * cos(p.x * 1.4 - t * 0.431 + uShapeSeed * 1.7),
         0.078 * cos(p.x * 1.9 - t * 0.583 + uShapeSeed * 1.2) + 0.042 * sin(p.y * 1.5 + t * 0.379 - uShapeSeed * 0.9)
@@ -503,9 +505,9 @@ half4 main(float2 fragCoord) {
         0.24 * aspectScale.y + 0.16 * cos(t * 0.347 - uShapeSeed * 1.2) + 0.07 * sin(t * 0.761)
     );
 
-    float breatheMain = 1.0 + 0.11 * sin(t * 0.61 + uShapeSeed) + 0.055 * uConnected;
-    float breatheAlt = 1.0 + 0.12 * cos(t * 0.53 - uShapeSeed * 1.4) + 0.04 * uConnected;
-    float breatheCrown = 1.0 + 0.13 * sin(t * 0.73 + uShapeSeed * 0.5) + 0.06 * uConnected;
+    float breatheMain = 1.0 + 0.11 * sin(t * 0.61 + uShapeSeed) + 0.025 * uConnected;
+    float breatheAlt = 1.0 + 0.12 * cos(t * 0.53 - uShapeSeed * 1.4) + 0.02 * uConnected;
+    float breatheCrown = 1.0 + 0.13 * sin(t * 0.73 + uShapeSeed * 0.5) + 0.03 * uConnected;
 
     float gOuter = gauss(q, bloomPos, 0.96 * breatheAlt);
     float gCounter = gauss(q, counterPos, 0.78 * breatheMain);
@@ -519,16 +521,16 @@ half4 main(float2 fragCoord) {
     float3 col = uBase * (1.0 - vignetteDark);
 
     float lightScale = uDark > 0.5 ? 1.0 : 0.76;
-    col = mix(col, mix(uMid, uCrown, 0.52), clamp(gOuter * (0.38 + 0.12 * uConnected) * presence * lightScale, 0.0, 0.64));
+    col = mix(col, mix(uMid, uCrown, 0.52), clamp(gOuter * (0.38 + 0.05 * uConnected) * presence * lightScale, 0.0, 0.64));
     col = mix(col, mix(uCore, uMid, 0.45), clamp(gCounter * 0.32 * presence * lightScale, 0.0, 0.48));
     col = mix(col, uCore, clamp(gCore * (uDark > 0.5 ? 0.84 : 0.62) * presence, 0.0, 0.88));
-    col = mix(col, uMid, clamp(gMid * (0.78 + 0.09 * uConnected) * presence * lightScale, 0.0, 0.86));
-    col = mix(col, uCrown, clamp(gCrown * (0.74 + 0.12 * uConnected) * presence * lightScale, 0.0, 0.84));
-    col += uBloom * pow(max(clamp(gCrown, 0.0, 1.0), 0.0001), 1.75) * (uDark > 0.5 ? 0.24 : 0.14) * presence;
+    col = mix(col, uMid, clamp(gMid * (0.78 + 0.04 * uConnected) * presence * lightScale, 0.0, 0.86));
+    col = mix(col, uCrown, clamp(gCrown * (0.74 + 0.05 * uConnected) * presence * lightScale, 0.0, 0.84));
+    col += uBloom * pow(max(clamp(gCrown, 0.0, 1.0), 0.0001), 1.75) * (uDark > 0.5 ? 0.22 : 0.13) * presence;
 
     if (bloomWash > 0.001) {
-        float3 washCol = mix(uCrown, uBloom, 0.65);
-        col = mix(col, washCol, clamp(bloomWash * (uDark > 0.5 ? 0.22 : 0.16), 0.0, 0.26));
+        float3 washCol = mix(uCrown, uBloom, 0.55);
+        col = mix(col, washCol, clamp(bloomWash * (uDark > 0.5 ? 0.09 : 0.06), 0.0, 0.11));
     }
 
     float dither = (hash12(fragCoord) + hash12(fragCoord + float2(17.3, 31.7)) - 1.0) / 255.0;
