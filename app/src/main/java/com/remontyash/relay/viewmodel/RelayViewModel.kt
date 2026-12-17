@@ -180,6 +180,22 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDarkMode(dark: Boolean) = updateSettings { it.copy(darkMode = dark) }
     fun setBackdropPreset(preset: com.remontyash.relay.data.BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
+    fun setBackdropIntensity(intensity: Int) = updateSettings(debounced = true) {
+        it.copy(backdropIntensity = intensity.coerceIn(35, 100))
+    }
+    fun setBackdropHueShift(hueShift: Int) = updateSettings(debounced = true) {
+        it.copy(backdropHueShift = hueShift.coerceIn(-180, 180))
+    }
+    fun setBackdropSaturation(saturation: Int) = updateSettings(debounced = true) {
+        it.copy(backdropSaturation = saturation.coerceIn(40, 150))
+    }
+    fun setBackdropSpeed(speed: Int) = updateSettings(debounced = true) {
+        it.copy(backdropSpeed = speed.coerceIn(0, 250))
+    }
+    fun resetBackdropTuning() = updateSettings {
+        it.copy(backdropIntensity = 90, backdropHueShift = 0, backdropSaturation = 105, backdropSpeed = 100)
+    }
+    fun setHapticsEnabled(enabled: Boolean) = updateSettings { it.copy(hapticsEnabled = enabled) }
     fun setGraphicsQuality(quality: GraphicsQuality) = updateSettings { it.copy(graphicsQuality = quality) }
     fun markVersionSeen(version: String) = updateSettings { it.copy(lastSeenVersion = version) }
     fun setAutoConnect(enabled: Boolean) = updateSettings { it.copy(autoConnectOnLaunch = enabled) }
@@ -313,7 +329,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                             settings = st.settings.copy(selectedServerId = nextSelected),
                         )
                     }
-                    _bannerMessage.value = "Подписка «${updatedSub.name}»: загружено ${res.nodes.size} узлов"
+                    _bannerMessage.value = "Подписка «${updatedSub.name}»: загружено серверов — ${res.nodes.size}"
                 }.onFailure { err ->
                     val failedSub = sub.copy(lastError = err.message ?: "Ошибка обновления")
                     updateState { st ->
@@ -694,7 +710,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     stage = PulseStage.ERROR,
                     progressPct = 0,
-                    errorMessage = "Подключите узел для замера активного маршрута",
+                    errorMessage = "Подключите сервер для замера активного маршрута",
                 )
             }
             return

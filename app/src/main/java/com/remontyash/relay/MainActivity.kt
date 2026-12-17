@@ -13,27 +13,30 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DataUsage
@@ -53,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,9 +66,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.RoutingMode
-import com.remontyash.relay.vpn.RelayVpnService
+import com.remontyash.relay.ui.components.AstatWidthClass
 import com.remontyash.relay.ui.components.FrostedBottomBar
+import com.remontyash.relay.ui.components.FrostedNavRail
 import com.remontyash.relay.ui.components.GlassSculptureBackdrop
+import com.remontyash.relay.ui.components.LocalAstatWidthClass
 import com.remontyash.relay.ui.components.LocalGlassBackdropState
 import com.remontyash.relay.ui.components.MinigameTab
 import com.remontyash.relay.ui.components.MinigamesModal
@@ -72,18 +78,23 @@ import com.remontyash.relay.ui.components.NavBarItem
 import com.remontyash.relay.ui.components.OnboardingModal
 import com.remontyash.relay.ui.components.PulseDiagnosticModal
 import com.remontyash.relay.ui.components.WhatsNewModal
-import com.remontyash.relay.ui.components.isVersionBefore321
+import com.remontyash.relay.ui.components.isVersionBefore330
 import com.remontyash.relay.ui.components.rememberGlassBackdropState
+import com.remontyash.relay.ui.components.widthClassFor
+import com.remontyash.relay.ui.haptics.LocalAstatHaptics
+import com.remontyash.relay.ui.haptics.ProvideAstatHaptics
 import com.remontyash.relay.ui.screens.HomeScreen
 import com.remontyash.relay.ui.screens.ServersScreen
 import com.remontyash.relay.ui.screens.SettingsScreen
 import com.remontyash.relay.ui.screens.TrafficScreen
+import com.remontyash.relay.ui.theme.AstatMotion
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.RemontyashTheme
 import com.remontyash.relay.update.AppUpdater
 import com.remontyash.relay.update.UpdateDialog
 import com.remontyash.relay.viewmodel.RelayViewModel
+import com.remontyash.relay.vpn.RelayVpnService
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -162,243 +173,320 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            RemontyashTheme(
-                darkTheme = stored.settings.darkMode,
-                backdropPreset = stored.settings.backdropPreset,
-            ) {
-                var currentTab by rememberSaveable { mutableStateOf("home") }
-                var trafficInitialSubTab by remember { mutableIntStateOf(0) }
-                var showMinigames by remember { mutableStateOf(false) }
-                var showPulse by remember { mutableStateOf(false) }
-                var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
-                var whatsNewDismissed by rememberSaveable { mutableStateOf(false) }
-                var powerButtonCenter by remember { mutableStateOf(Offset.Zero) }
-                val fullRipple = remember { Animatable(1f) }
-                val prevConnRef = remember { arrayOf<ConnectionState?>(null) }
+            ProvideAstatHaptics(enabled = stored.settings.hapticsEnabled) {
+                RemontyashTheme(
+                    darkTheme = stored.settings.darkMode,
+                    backdropPreset = stored.settings.backdropPreset,
+                    backdropHueShift = stored.settings.backdropHueShift,
+                    backdropSaturation = stored.settings.backdropSaturation,
+                ) {
+                    val haptics = LocalAstatHaptics.current
+                    var currentTab by rememberSaveable { mutableStateOf("home") }
+                    var trafficInitialSubTab by remember { mutableIntStateOf(0) }
+                    var showMinigames by remember { mutableStateOf(false) }
+                    var showPulse by remember { mutableStateOf(false) }
+                    var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
+                    var whatsNewDismissed by rememberSaveable { mutableStateOf(false) }
+                    var powerButtonCenter by remember { mutableStateOf(Offset.Zero) }
+                    val fullRipple = remember { Animatable(1f) }
+                    val prevConnRef = remember { arrayOf<ConnectionState?>(null) }
 
-                LaunchedEffect(rootConnection) {
-                    val prev = prevConnRef[0]
-                    prevConnRef[0] = rootConnection
-                    if (rootConnection == ConnectionState.Connected && prev != null && prev != ConnectionState.Connected) {
-                        fullRipple.snapTo(0f)
-                        fullRipple.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(
-                                durationMillis = 2000,
-                                easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
-                            ),
-                        )
-                    }
-                }
-
-                val navItems = remember {
-                    listOf(
-                        NavBarItem("home", "Главная", Icons.Default.Home),
-                        NavBarItem("servers", "Серверы", Icons.Default.Dns),
-                        NavBarItem("traffic", "Трафик", Icons.Default.DataUsage),
-                        NavBarItem("settings", "Настройки", Icons.Default.Settings),
-                    )
-                }
-
-                val glassBackdropState = rememberGlassBackdropState()
-
-                CompositionLocalProvider(LocalGlassBackdropState provides glassBackdropState) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        GlassSculptureBackdrop(
-                            dark = stored.settings.darkMode,
-                            preset = stored.settings.backdropPreset,
-                            connected = rootConnection == ConnectionState.Connected,
-                            graphicsQuality = stored.settings.graphicsQuality,
-                            rippleProgress = fullRipple.value,
-                            rippleOrigin = powerButtonCenter,
-                            backdropState = glassBackdropState,
-                        )
-
-                        // Foreground Layer 1: Frosted Glass Pages with 120Hz Spring Transitions
-                        val tabOrder = remember { listOf("home", "servers", "traffic", "settings") }
-                        AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = {
-                                val fromIdx = tabOrder.indexOf(initialState)
-                                val toIdx = tabOrder.indexOf(targetState)
-                                val dir = if (toIdx >= fromIdx) 1 else -1
-                                (slideInHorizontally(
-                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-                                    initialOffsetX = { fullWidth -> (fullWidth * 0.14f * dir).toInt() },
-                                ) + fadeIn(tween(180))) togetherWith (slideOutHorizontally(
-                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f),
-                                    targetOffsetX = { fullWidth -> (-fullWidth * 0.10f * dir).toInt() },
-                                ) + fadeOut(tween(140)))
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .statusBarsPadding(),
-                            label = "main_tab_transition",
-                        ) { activeTab ->
-                            when (activeTab) {
-                                "home" -> HomeScreen(
-                                    stored = stored,
-                                    runtimeFlow = viewModel.runtimeState,
-                                    testingDelays = testingDelays,
-                                    onConnectToggle = { viewModel.connectOrDisconnect() },
-                                    onRestartCore = { viewModel.restartConnection() },
-                                    onToggleSmartRu = { on ->
-                                        viewModel.setRoutingMode(if (on) RoutingMode.ALL_EXCEPT_RU else RoutingMode.GLOBAL)
-                                    },
-                                    onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                    onTestDelays = { viewModel.testAllDelays() },
-                                    onOpenServers = { currentTab = "servers" },
-                                    onOpenTraffic = {
-                                        trafficInitialSubTab = 0
-                                        currentTab = "traffic"
-                                    },
-                                    onOpenSplitTunneling = {
-                                        trafficInitialSubTab = 1
-                                        currentTab = "traffic"
-                                    },
-                                    onOpenSettings = { currentTab = "settings" },
-                                    onOpenMinigames = { showMinigames = true },
-                                    onOpenPulse = { showPulse = true },
-                                    onPowerButtonPositioned = { powerButtonCenter = it },
-                                    lastPulseScore = pulseState.verdict?.score,
-                                )
-                                "servers" -> ServersScreen(
-                                    stored = stored,
-                                    runtimeFlow = viewModel.runtimeState,
-                                    updatingSubs = updatingSubs,
-                                    testingDelays = testingDelays,
-                                    onSelectServer = { viewModel.selectServer(it) },
-                                    onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                    onDeleteServer = { viewModel.deleteServer(it) },
-                                    onAddSubscription = { n, u -> viewModel.addSubscription(n, u) },
-                                    onImportRaw = { viewModel.importTextOrUrl(it) },
-                                    onRefreshSub = { viewModel.refreshSubscription(it) },
-                                    onRefreshAllSubs = { viewModel.refreshAllSubscriptions() },
-                                    onDeleteSub = { viewModel.deleteSubscription(it) },
-                                    onTestAllDelays = { viewModel.testAllDelays() },
-                                )
-                                "traffic" -> TrafficScreen(
-                                    stored = stored,
-                                    runtimeFlow = viewModel.runtimeState,
-                                    installedApps = installedApps,
-                                    initialSubTab = trafficInitialSubTab,
-                                    onSetSplitMode = { viewModel.setSplitTunnelMode(it) },
-                                    onToggleAppSplit = { viewModel.toggleSplitTunnelPackage(it) },
-                                )
-                                "settings" -> SettingsScreen(
-                                    stored = stored,
-                                    geoStatus = geoStatus,
-                                    updatingGeo = updatingGeo,
-                                    coreVersion = viewModel.coreVersion,
-                                    logsFlow = viewModel.logs,
-                                    onSetDarkMode = { viewModel.setDarkMode(it) },
-                                    onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
-                                    onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
-                                    onSetAutoConnect = { viewModel.setAutoConnect(it) },
-                                    onSetAutoFailover = { viewModel.setAutoPingFailover(it) },
-                                    onSetRoutingMode = { viewModel.setRoutingMode(it) },
-                                    onSetTunStack = { viewModel.setTunStack(it) },
-                                    onSetIpv6 = { viewModel.setIpv6Enabled(it) },
-                                    onSetBypassLan = { viewModel.setBypassLan(it) },
-                                    onUpdateGeo = { viewModel.updateGeoDatabases() },
-                                    onOpenSplitTunneling = {
-                                        trafficInitialSubTab = 1
-                                        currentTab = "traffic"
-                                    },
-                                    onOpenPulse = { showPulse = true },
-                                )
+                    LaunchedEffect(rootConnection) {
+                        val prev = prevConnRef[0]
+                        prevConnRef[0] = rootConnection
+                        if (prev != null && prev != rootConnection) {
+                            when (rootConnection) {
+                                ConnectionState.Connecting -> haptics.connectStart()
+                                ConnectionState.Connected -> haptics.connectSuccess()
+                                ConnectionState.Disconnected -> {
+                                    if (prev == ConnectionState.Connected || prev == ConnectionState.Disconnecting) {
+                                        haptics.disconnect()
+                                    }
+                                }
+                                is ConnectionState.Error -> haptics.error()
+                                ConnectionState.Disconnecting -> Unit
                             }
                         }
-
-                        // Toast Banner
-                        bannerMessage?.let { msg ->
-                            BannerToast(
-                                message = msg,
-                                onDismiss = { viewModel.clearBanner() },
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .statusBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                        if (rootConnection == ConnectionState.Connected && prev != null && prev != ConnectionState.Connected) {
+                            fullRipple.snapTo(0f)
+                            fullRipple.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(
+                                    durationMillis = 1350,
+                                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+                                ),
                             )
                         }
+                    }
 
-                        // Floating Frosted Bottom Navigation Bar
-                        FrostedBottomBar(
-                            items = navItems,
-                            selectedId = currentTab,
-                            onSelect = {
-                                if (it == "traffic") trafficInitialSubTab = 0
-                                currentTab = it
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                    val navItems = remember {
+                        listOf(
+                            NavBarItem("home", "Главная", Icons.Default.Home),
+                            NavBarItem("servers", "Серверы", Icons.Default.Dns),
+                            NavBarItem("traffic", "Трафик", Icons.Default.DataUsage),
+                            NavBarItem("settings", "Настройки", Icons.Default.Settings),
                         )
                     }
+
+                    val glassBackdropState = rememberGlassBackdropState()
+
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val widthClass = widthClassFor(maxWidth)
+                        val useRail = widthClass != AstatWidthClass.COMPACT
+
+                        CompositionLocalProvider(
+                            LocalGlassBackdropState provides glassBackdropState,
+                            LocalAstatWidthClass provides widthClass,
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                GlassSculptureBackdrop(
+                                    dark = stored.settings.darkMode,
+                                    preset = stored.settings.backdropPreset,
+                                    connected = rootConnection == ConnectionState.Connected,
+                                    graphicsQuality = stored.settings.graphicsQuality,
+                                    rippleProgress = fullRipple.value,
+                                    rippleOrigin = powerButtonCenter,
+                                    backdropState = glassBackdropState,
+                                    intensity = stored.settings.backdropIntensity,
+                                    hueShift = stored.settings.backdropHueShift,
+                                    saturation = stored.settings.backdropSaturation,
+                                    speed = stored.settings.backdropSpeed,
+                                )
+
+                                val tabOrder = remember { listOf("home", "servers", "traffic", "settings") }
+                                val pagesContent: @Composable (Modifier) -> Unit = { contentMod ->
+                                    AnimatedContent(
+                                        targetState = currentTab,
+                                        transitionSpec = {
+                                            val fromIdx = tabOrder.indexOf(initialState)
+                                            val toIdx = tabOrder.indexOf(targetState)
+                                            val dir = if (toIdx >= fromIdx) 1 else -1
+                                            (slideInHorizontally(
+                                                animationSpec = AstatMotion.spatialDefault(),
+                                                initialOffsetX = { fullWidth -> (fullWidth * 0.10f * dir).toInt() },
+                                            ) + fadeIn(AstatMotion.effectsFast())) togetherWith (slideOutHorizontally(
+                                                animationSpec = AstatMotion.spatialDefault(),
+                                                targetOffsetX = { fullWidth -> (-fullWidth * 0.08f * dir).toInt() },
+                                            ) + fadeOut(tween(120)))
+                                        },
+                                        modifier = contentMod,
+                                        label = "main_tab_transition",
+                                    ) { activeTab ->
+                                        when (activeTab) {
+                                            "home" -> HomeScreen(
+                                                stored = stored,
+                                                runtimeFlow = viewModel.runtimeState,
+                                                testingDelays = testingDelays,
+                                                onConnectToggle = { viewModel.connectOrDisconnect() },
+                                                onRestartCore = { viewModel.restartConnection() },
+                                                onToggleSmartRu = { on ->
+                                                    viewModel.setRoutingMode(if (on) RoutingMode.ALL_EXCEPT_RU else RoutingMode.GLOBAL)
+                                                },
+                                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                                onTestDelays = { viewModel.testAllDelays() },
+                                                onOpenServers = { currentTab = "servers" },
+                                                onOpenTraffic = {
+                                                    trafficInitialSubTab = 0
+                                                    currentTab = "traffic"
+                                                },
+                                                onOpenSplitTunneling = {
+                                                    trafficInitialSubTab = 1
+                                                    currentTab = "traffic"
+                                                },
+                                                onOpenSettings = { currentTab = "settings" },
+                                                onOpenMinigames = { showMinigames = true },
+                                                onOpenPulse = { showPulse = true },
+                                                onPowerButtonPositioned = { powerButtonCenter = it },
+                                                lastPulseScore = pulseState.verdict?.score,
+                                            )
+                                            "servers" -> ServersScreen(
+                                                stored = stored,
+                                                runtimeFlow = viewModel.runtimeState,
+                                                updatingSubs = updatingSubs,
+                                                testingDelays = testingDelays,
+                                                onSelectServer = { viewModel.selectServer(it) },
+                                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                                onDeleteServer = { viewModel.deleteServer(it) },
+                                                onAddSubscription = { n, u -> viewModel.addSubscription(n, u) },
+                                                onImportRaw = { viewModel.importTextOrUrl(it) },
+                                                onRefreshSub = { viewModel.refreshSubscription(it) },
+                                                onRefreshAllSubs = { viewModel.refreshAllSubscriptions() },
+                                                onDeleteSub = { viewModel.deleteSubscription(it) },
+                                                onTestAllDelays = { viewModel.testAllDelays() },
+                                            )
+                                            "traffic" -> TrafficScreen(
+                                                stored = stored,
+                                                runtimeFlow = viewModel.runtimeState,
+                                                installedApps = installedApps,
+                                                initialSubTab = trafficInitialSubTab,
+                                                onSetSplitMode = { viewModel.setSplitTunnelMode(it) },
+                                                onToggleAppSplit = { viewModel.toggleSplitTunnelPackage(it) },
+                                            )
+                                            "settings" -> SettingsScreen(
+                                                stored = stored,
+                                                geoStatus = geoStatus,
+                                                updatingGeo = updatingGeo,
+                                                coreVersion = viewModel.coreVersion,
+                                                logsFlow = viewModel.logs,
+                                                onSetDarkMode = { viewModel.setDarkMode(it) },
+                                                onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
+                                                onSetBackdropIntensity = { viewModel.setBackdropIntensity(it) },
+                                                onSetBackdropHueShift = { viewModel.setBackdropHueShift(it) },
+                                                onSetBackdropSaturation = { viewModel.setBackdropSaturation(it) },
+                                                onSetBackdropSpeed = { viewModel.setBackdropSpeed(it) },
+                                                onResetBackdropTuning = { viewModel.resetBackdropTuning() },
+                                                onSetHapticsEnabled = { viewModel.setHapticsEnabled(it) },
+                                                onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
+                                                onSetAutoConnect = { viewModel.setAutoConnect(it) },
+                                                onSetAutoFailover = { viewModel.setAutoPingFailover(it) },
+                                                onSetRoutingMode = { viewModel.setRoutingMode(it) },
+                                                onSetTunStack = { viewModel.setTunStack(it) },
+                                                onSetIpv6 = { viewModel.setIpv6Enabled(it) },
+                                                onSetBypassLan = { viewModel.setBypassLan(it) },
+                                                onUpdateGeo = { viewModel.updateGeoDatabases() },
+                                                onOpenSplitTunneling = {
+                                                    trafficInitialSubTab = 1
+                                                    currentTab = "traffic"
+                                                },
+                                                onOpenPulse = { showPulse = true },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (useRail) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .statusBarsPadding()
+                                            .navigationBarsPadding(),
+                                    ) {
+                                        FrostedNavRail(
+                                            items = navItems,
+                                            selectedId = currentTab,
+                                            onSelect = {
+                                                if (it == "traffic") trafficInitialSubTab = 0
+                                                currentTab = it
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .padding(start = 14.dp, top = 12.dp, bottom = 14.dp),
+                                        )
+                                        pagesContent(
+                                            Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                        )
+                                    }
+                                } else {
+                                    pagesContent(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .statusBarsPadding(),
+                                    )
+                                    FrostedBottomBar(
+                                        items = navItems,
+                                        selectedId = currentTab,
+                                        onSelect = {
+                                            if (it == "traffic") trafficInitialSubTab = 0
+                                            currentTab = it
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .navigationBarsPadding()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = bannerMessage != null,
+                                    enter = slideInVertically(
+                                        animationSpec = AstatMotion.spatialDefault(),
+                                        initialOffsetY = { -it },
+                                    ) + fadeIn(AstatMotion.effectsFast()),
+                                    exit = slideOutVertically(
+                                        animationSpec = AstatMotion.spatialFast(),
+                                        targetOffsetY = { -it },
+                                    ) + fadeOut(AstatMotion.effectsFast()),
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .widthIn(max = 520.dp)
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    bannerMessage?.let { msg ->
+                                        BannerToast(
+                                            message = msg,
+                                            onDismiss = { viewModel.clearBanner() },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (showMinigames) {
+                        MinigamesModal(
+                            initialTab = MinigameTab.BLAST,
+                            records = stored.records,
+                            onRecords = { viewModel.updateRecords(it) },
+                            onDismiss = { showMinigames = false },
+                        )
+                    }
+
+                    val showOnboarding = stateLoaded && stored.settings.lastSeenVersion == null && !onboardingDismissed
+                    val showWhatsNew = stateLoaded && !showOnboarding &&
+                        isVersionBefore330(stored.settings.lastSeenVersion) &&
+                        !whatsNewDismissed
+
+                    if (showOnboarding) {
+                        OnboardingModal(
+                            settings = stored.settings,
+                            onSetDarkMode = { viewModel.setDarkMode(it) },
+                            onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
+                            onImportUriOrSub = { viewModel.importTextOrUrl(it) },
+                            onFinish = {
+                                onboardingDismissed = true
+                                viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                            },
+                            onLaunchPulse = {
+                                onboardingDismissed = true
+                                viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                                showPulse = true
+                            },
+                        )
+                    } else if (showWhatsNew) {
+                        WhatsNewModal(
+                            onClose = {
+                                whatsNewDismissed = true
+                                viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                            },
+                            onLaunchPulse = {
+                                whatsNewDismissed = true
+                                viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
+                                showPulse = true
+                            },
+                        )
+                    }
+
+                    if (showPulse) {
+                        PulseDiagnosticModal(
+                            pulse = pulseState,
+                            isConnected = rootConnection == ConnectionState.Connected,
+                            routingMode = stored.settings.routingMode,
+                            onRunBaseline = { viewModel.runPulseBaseline(true) },
+                            onRunActive = { viewModel.runPulseActive() },
+                            onCancel = { viewModel.cancelPulse() },
+                            onReset = { viewModel.resetPulse() },
+                            onSwitchNode = { currentTab = "servers" },
+                            onEnableSmartRu = { viewModel.setRoutingMode(RoutingMode.ALL_EXCEPT_RU) },
+                            onDismiss = { showPulse = false },
+                        )
+                    }
+
+                    val updateState by AppUpdater.state.collectAsStateWithLifecycle()
+                    UpdateDialog(updateState)
                 }
-
-                if (showMinigames) {
-                    MinigamesModal(
-                        initialTab = MinigameTab.BLAST,
-                        records = stored.records,
-                        onRecords = { viewModel.updateRecords(it) },
-                        onDismiss = { showMinigames = false },
-                    )
-                }
-
-                val showOnboarding = stateLoaded && stored.settings.lastSeenVersion == null && !onboardingDismissed
-                val showWhatsNew = stateLoaded && !showOnboarding &&
-                    isVersionBefore321(stored.settings.lastSeenVersion) &&
-                    !whatsNewDismissed
-
-                if (showOnboarding) {
-                    OnboardingModal(
-                        settings = stored.settings,
-                        onSetDarkMode = { viewModel.setDarkMode(it) },
-                        onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
-                        onImportUriOrSub = { viewModel.importTextOrUrl(it) },
-                        onFinish = {
-                            onboardingDismissed = true
-                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
-                        },
-                        onLaunchPulse = {
-                            onboardingDismissed = true
-                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
-                            showPulse = true
-                        },
-                    )
-                } else if (showWhatsNew) {
-                    WhatsNewModal(
-                        onClose = {
-                            whatsNewDismissed = true
-                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
-                        },
-                        onLaunchPulse = {
-                            whatsNewDismissed = true
-                            viewModel.markVersionSeen(AppBrand.RELEASE_VERSION)
-                            showPulse = true
-                        },
-                    )
-                }
-
-                if (showPulse) {
-                    PulseDiagnosticModal(
-                        pulse = pulseState,
-                        isConnected = rootConnection == com.remontyash.relay.data.ConnectionState.Connected,
-                        routingMode = stored.settings.routingMode,
-                        onRunBaseline = { viewModel.runPulseBaseline(true) },
-                        onRunActive = { viewModel.runPulseActive() },
-                        onCancel = { viewModel.cancelPulse() },
-                        onReset = { viewModel.resetPulse() },
-                        onSwitchNode = { currentTab = "servers" },
-                        onEnableSmartRu = { viewModel.setRoutingMode(RoutingMode.ALL_EXCEPT_RU) },
-                        onDismiss = { showPulse = false },
-                    )
-                }
-
-                val updateState by AppUpdater.state.collectAsStateWithLifecycle()
-                UpdateDialog(updateState)
             }
         }
     }
@@ -425,9 +513,9 @@ private fun BannerToast(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(colors.modal)
-            .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .border(0.75.dp, colors.accent.copy(alpha = 0.36f), RoundedCornerShape(16.dp))
             .clickable(onClick = onDismiss)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

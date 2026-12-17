@@ -126,7 +126,7 @@ class RelayVpnService : VpnService() {
         if (intent == null || intent.action == SERVICE_INTERFACE) {
             startForegroundSafe(
                 buildNotification(
-                    title = "Подключение к узлу...",
+                    title = "Подключение к серверу...",
                     text = "Запуск Always-On Relay",
                 )
             )
@@ -136,7 +136,7 @@ class RelayVpnService : VpnService() {
                 val selected = stored.nodes.firstOrNull { it.id == stored.settings.selectedServerId }
                     ?: stored.nodes.firstOrNull()
                 if (selected == null) {
-                    appendLog("WARN", "Always-On Relay: нет доступных узлов в профиле")
+                    appendLog("WARN", "Always-On Relay: нет доступных серверов в профиле")
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
                     return@launch
@@ -170,7 +170,7 @@ class RelayVpnService : VpnService() {
                 val cfg = parseLaunchConfig(intent)
                 startForegroundSafe(
                     buildNotification(
-                        title = "Подключение к узлу...",
+                        title = "Подключение к серверу...",
                         text = cfg.selectedProxyName.ifBlank { "Запуск ядра Citrus" },
                     )
                 )
@@ -201,7 +201,7 @@ class RelayVpnService : VpnService() {
                                     activeDelayMs = null,
                                 )
                             }
-                            appendLog("INFO", "Узел переключён на $proxyName")
+                            appendLog("INFO", "Сервер переключён на $proxyName")
                             val snap = _runtimeState.value
                             updateNotification(
                                 title = "Подключено • $proxyName",

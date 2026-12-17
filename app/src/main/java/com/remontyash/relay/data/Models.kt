@@ -40,6 +40,11 @@ enum class BackdropPreset(val id: String, val label: String) {
     THERMAL_THROTTLING("thermal", "Гранат и медь"),
     CYBERDECK_CRT("cyberdeck", "Аметист и роза"),
     GRAPHITE_CORE("graphite", "Титан и жемчуг"),
+    AURORA_TEAL("aurora", "Северное сияние"),
+    VELVET_SUNSET("sunset", "Бархатный закат"),
+    OCEAN_ABYSS("ocean", "Глубокий океан"),
+    MATCHA_MIST("matcha", "Нефритовый туман"),
+    CHAMPAGNE_GOLD("champagne", "Тёплый шёлк"),
 }
 
 enum class GraphicsQuality(val label: String) {
@@ -124,9 +129,13 @@ data class Subscription(
 data class AppSettings(
     val darkMode: Boolean = true,
     val backdropPreset: BackdropPreset = BackdropPreset.SPOTIFY_WRAPPED,
-    val backdropIntensity: Int = 85,
+    val backdropIntensity: Int = 90,
+    val backdropHueShift: Int = 0,
+    val backdropSaturation: Int = 105,
+    val backdropSpeed: Int = 100,
     val backdropAnimated: Boolean = true,
     val graphicsQuality: GraphicsQuality = GraphicsQuality.BALANCED,
+    val hapticsEnabled: Boolean = true,
     val rgbAccentEnabled: Boolean = true,
     val lastSeenVersion: String? = null,
     val showMascot: Boolean = false,

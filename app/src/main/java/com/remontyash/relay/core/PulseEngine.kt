@@ -552,7 +552,7 @@ object PulseEngine {
 
         val hints = mutableListOf<PulseActionHint>()
         if (globalOk < globalTotal || (speedDeltaPct != null && speedDeltaPct <= -45) || (pingDeltaMs != null && pingDeltaMs >= 130)) {
-            hints += PulseActionHint("switch_node", "Сменить узел или протокол", "switch_node")
+            hints += PulseActionHint("switch_node", "Сменить сервер или протокол", "switch_node")
         }
         if (ruInRu && !ruDirectOk && routingMode != RoutingMode.ALL_EXCEPT_RU) {
             hints += PulseActionHint("enable_smart_ru", "Включить «Умный обход (Без РФ)»", "enable_smart_ru")

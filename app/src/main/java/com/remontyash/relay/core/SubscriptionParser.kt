@@ -144,7 +144,7 @@ object SubscriptionParser {
                             )
                         )
                     }
-                    lastError = "Подписка загружена, но валидные узлы не найдены"
+                    lastError = "Подписка загружена, но валидные серверы не найдены"
                 }
             } catch (e: Exception) {
                 lastError = "Ошибка загрузки (${e.javaClass.simpleName})"

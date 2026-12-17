@@ -5,11 +5,14 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.util.LruCache
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +25,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,8 +55,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -58,17 +67,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.core.AppBrand
+import com.remontyash.relay.core.ErrorKind
 import com.remontyash.relay.data.AppTrafficRow
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.InstalledAppInfo
 import com.remontyash.relay.data.SplitTunnelMode
 import com.remontyash.relay.data.StoredRelayState
+import com.remontyash.relay.ui.components.AstatWidthClass
 import com.remontyash.relay.ui.components.FrostedCard
 import com.remontyash.relay.ui.components.FrostedChip
 import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedPillSwitch
 import com.remontyash.relay.ui.components.FrostedToggle
+import com.remontyash.relay.ui.components.LocalAstatWidthClass
 import com.remontyash.relay.ui.components.SectionLabel
+import com.remontyash.relay.ui.components.StatusStateCard
+import com.remontyash.relay.ui.haptics.LocalAstatHaptics
+import com.remontyash.relay.ui.theme.AstatMotion
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
@@ -111,38 +126,51 @@ fun TrafficScreen(
     val colors = LocalRelayColors.current
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "Трафик и приложения",
-            fontFamily = UnboundedFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 20.sp,
-            color = colors.text1,
-        )
-        Spacer(Modifier.height(10.dp))
-        FrostedPillSwitch(
-            options = listOf(0 to "Статистика", 1 to "Split-Tunneling"),
-            selected = subTab,
-            onSelect = { subTab = it },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-
-        if (subTab == 0) {
-            TrafficStatsSection(runtimeFlow = runtimeFlow, modifier = Modifier.fillMaxSize())
-        } else {
-            SplitTunnelingSection(
-                stored = stored,
-                installedApps = installedApps,
-                onSetSplitMode = onSetSplitMode,
-                onToggleAppSplit = onToggleAppSplit,
-                modifier = Modifier.fillMaxSize(),
+        Column(
+            modifier = Modifier
+                .widthIn(max = 1040.dp)
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+        ) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Трафик и приложения",
+                fontFamily = UnboundedFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 20.sp,
+                color = colors.text1,
             )
+            Spacer(Modifier.height(10.dp))
+            FrostedPillSwitch(
+                options = listOf(0 to "Статистика", 1 to "Split-Tunneling"),
+                selected = subTab,
+                onSelect = { subTab = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+
+            AnimatedContent(
+                targetState = subTab,
+                transitionSpec = { fadeIn(AstatMotion.effectsFast()) togetherWith fadeOut(tween(110)) },
+                modifier = Modifier.fillMaxSize(),
+                label = "traffic_subtab",
+            ) { activeSub ->
+                if (activeSub == 0) {
+                    TrafficStatsSection(runtimeFlow = runtimeFlow, modifier = Modifier.fillMaxSize())
+                } else {
+                    SplitTunnelingSection(
+                        stored = stored,
+                        installedApps = installedApps,
+                        onSetSplitMode = onSetSplitMode,
+                        onToggleAppSplit = onToggleAppSplit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
     }
 }
@@ -153,6 +181,10 @@ private fun TrafficStatsSection(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val widthClass = LocalAstatWidthClass.current
+    val columns = if (widthClass == AstatWidthClass.COMPACT) 1 else 2
+    val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 108.dp else 24.dp
+
     val runtime by runtimeFlow.collectAsStateWithLifecycle()
     val smoothDown by animateFloatAsState(runtime.downloadBps.toFloat(), tween(420), label = "tr_down")
     val smoothUp by animateFloatAsState(runtime.uploadBps.toFloat(), tween(420), label = "tr_up")
@@ -160,12 +192,14 @@ private fun TrafficStatsSection(
         runtime.appTrafficRows.maxOfOrNull { it.downBytes + it.upBytes }?.coerceAtLeast(1L) ?: 1L
     }
 
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
         modifier = modifier,
-        contentPadding = PaddingValues(bottom = 108.dp),
+        contentPadding = PaddingValues(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item {
+        item(span = { GridItemSpan(columns) }) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -189,7 +223,7 @@ private fun TrafficStatsSection(
             }
         }
 
-        item {
+        item(span = { GridItemSpan(columns) }) {
             FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                 SectionLabel("Итоги сессии")
                 Spacer(Modifier.height(8.dp))
@@ -234,24 +268,30 @@ private fun TrafficStatsSection(
             }
         }
 
-        item {
+        item(span = { GridItemSpan(columns) }) {
             SectionLabel("Трафик приложений за сессию (${runtime.appTrafficRows.size})")
         }
 
         if (runtime.appTrafficRows.isEmpty()) {
-            item {
-                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(16.dp)) {
-                    Text(
-                        text = "Подключите Relay и откройте любое приложение — здесь появится живой учёт трафика по процессам.",
-                        fontFamily = GolosFamily,
-                        fontSize = 13.sp,
-                        color = colors.textMuted,
-                    )
-                }
+            item(span = { GridItemSpan(columns) }) {
+                StatusStateCard(
+                    title = "Статистика пока пуста",
+                    message = "Подключите ${AppBrand.NAME} и откройте любое приложение — здесь появится живой учёт трафика по процессам.",
+                    kind = ErrorKind.EMPTY,
+                    icon = Icons.Default.DataUsage,
+                )
             }
         } else {
             items(runtime.appTrafficRows, key = { it.key }) { row ->
-                AppTrafficItemRow(row = row, maxBytes = topBytes)
+                AppTrafficItemRow(
+                    row = row,
+                    maxBytes = topBytes,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = AstatMotion.effectsDefault(),
+                        placementSpec = AstatMotion.spatialDefault(),
+                        fadeOutSpec = AstatMotion.effectsFast(),
+                    ),
+                )
             }
         }
     }
@@ -266,6 +306,11 @@ private fun SplitTunnelingSection(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val widthClass = LocalAstatWidthClass.current
+    val haptics = LocalAstatHaptics.current
+    val columns = if (widthClass == AstatWidthClass.COMPACT) 1 else 2
+    val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 108.dp else 24.dp
+
     var appSearch by remember { mutableStateOf("") }
     var showSystem by remember { mutableStateOf(false) }
 
@@ -281,12 +326,14 @@ private fun SplitTunnelingSection(
         }
     }
 
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
         modifier = modifier,
-        contentPadding = PaddingValues(bottom = 108.dp),
+        contentPadding = PaddingValues(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item {
+        item(span = { GridItemSpan(columns) }) {
             FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
                 SectionLabel("Режим Split-Tunneling")
                 Spacer(Modifier.height(8.dp))
@@ -326,12 +373,15 @@ private fun SplitTunnelingSection(
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (appSearch.isNotEmpty()) {
-                            IconButton(onClick = { appSearch = "" }) {
+                            IconButton(onClick = {
+                                haptics.tick()
+                                appSearch = ""
+                            }) {
                                 Icon(Icons.Default.Close, contentDescription = "Очистить", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                             }
                         }
                     },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = colors.input,
                         unfocusedContainerColor = colors.input,
@@ -359,10 +409,10 @@ private fun SplitTunnelingSection(
 
 @Composable
 private fun RateCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     value: String,
-    tint: androidx.compose.ui.graphics.Color,
+    tint: Color,
     progress: Float,
     modifier: Modifier = Modifier,
 ) {
@@ -397,10 +447,18 @@ private fun RateCard(
 }
 
 @Composable
-private fun AppTrafficItemRow(row: AppTrafficRow, maxBytes: Long) {
+private fun AppTrafficItemRow(
+    row: AppTrafficRow,
+    maxBytes: Long,
+    modifier: Modifier = Modifier,
+) {
     val colors = LocalRelayColors.current
     val total = row.downBytes + row.upBytes
-    FrostedNested(radius = 8.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+    FrostedNested(
+        modifier = modifier,
+        radius = 18.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -456,7 +514,7 @@ private fun SplitAppRow(
 ) {
     val colors = LocalRelayColors.current
     FrostedNested(
-        radius = 8.dp,
+        radius = 18.dp,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
         selected = checked && enabled,
         onClick = if (enabled) onToggle else null,

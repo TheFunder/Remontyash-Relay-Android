@@ -1,5 +1,6 @@
 package com.remontyash.relay.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,8 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,9 +29,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -49,7 +55,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,22 +66,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.remontyash.relay.core.ErrorHumanizer
+import com.remontyash.relay.core.ErrorKind
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.ServerNode
 import com.remontyash.relay.data.StoredRelayState
 import com.remontyash.relay.data.Subscription
+import com.remontyash.relay.ui.components.AstatWidthClass
 import com.remontyash.relay.ui.components.FrostedCard
 import com.remontyash.relay.ui.components.FrostedChip
 import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedPillSwitch
+import com.remontyash.relay.ui.components.LocalAstatWidthClass
 import com.remontyash.relay.ui.components.SectionLabel
+import com.remontyash.relay.ui.components.StatusStateCard
+import com.remontyash.relay.ui.components.bounceClickable
+import com.remontyash.relay.ui.haptics.HapticKind
+import com.remontyash.relay.ui.haptics.LocalAstatHaptics
+import com.remontyash.relay.ui.theme.AstatMotion
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.vpn.RelayRuntimeState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -95,6 +113,11 @@ fun ServersScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val widthClass = LocalAstatWidthClass.current
+    val haptics = LocalAstatHaptics.current
+    val columns = if (widthClass == AstatWidthClass.COMPACT) 1 else 2
+    val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 108.dp else 24.dp
+
     val runtimeConn by remember(runtimeFlow) {
         runtimeFlow.map { it.connectionState to it.activeProxyName }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = ConnectionState.Disconnected to "")
@@ -135,189 +158,208 @@ fun ServersScreen(
         }
     }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 108.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Серверы",
-                        fontFamily = UnboundedFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 20.sp,
-                        color = colors.text1,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Text(
-                        text = "Узлов: ${stored.nodes.size} · Подписок: ${stored.subscriptions.size}",
-                        fontFamily = MonoFamily,
-                        fontSize = 11.sp,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                }
-                Row(
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier
+                .widthIn(max = 1040.dp)
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = bottomInset),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(span = { GridItemSpan(columns) }) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SmallGlassAction(
-                        icon = Icons.Default.Speed,
-                        label = if (testingDelays) "..." else "Пинг",
-                        busy = testingDelays,
-                        enabled = stored.nodes.isNotEmpty() && !testingDelays,
-                        onClick = onTestAllDelays,
-                    )
-                    if (stored.subscriptions.isNotEmpty()) {
-                        SmallGlassAction(
-                            icon = Icons.Default.Refresh,
-                            label = if (updatingSubs) "..." else "Обновить",
-                            busy = updatingSubs,
-                            enabled = !updatingSubs,
-                            onClick = onRefreshAllSubs,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Серверы",
+                            fontFamily = UnboundedFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 20.sp,
+                            color = colors.text1,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = "Серверов: ${stored.nodes.size} · Подписок: ${stored.subscriptions.size}",
+                            fontFamily = MonoFamily,
+                            fontSize = 11.sp,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
-                    SmallAccentAction(
-                        icon = Icons.Default.Add,
-                        label = "Добавить",
-                        onClick = { showAddDialog = true },
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SmallGlassAction(
+                            icon = Icons.Default.Speed,
+                            label = if (testingDelays) "..." else "Пинг",
+                            busy = testingDelays,
+                            enabled = stored.nodes.isNotEmpty() && !testingDelays,
+                            onClick = onTestAllDelays,
+                        )
+                        if (stored.subscriptions.isNotEmpty()) {
+                            SmallGlassAction(
+                                icon = Icons.Default.Refresh,
+                                label = if (updatingSubs) "..." else "Обновить",
+                                busy = updatingSubs,
+                                enabled = !updatingSubs,
+                                onClick = onRefreshAllSubs,
+                            )
+                        }
+                        SmallAccentAction(
+                            icon = Icons.Default.Add,
+                            label = "Добавить",
+                            onClick = { showAddDialog = true },
+                        )
+                    }
                 }
             }
-        }
 
-        if (stored.subscriptions.isNotEmpty()) {
-            item {
+            if (stored.subscriptions.isNotEmpty()) {
+                item(span = { GridItemSpan(columns) }) {
+                    FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                        SectionLabel("Подписки")
+                        Spacer(Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            stored.subscriptions.forEach { sub ->
+                                SubscriptionItemRow(
+                                    sub = sub,
+                                    updating = updatingSubs,
+                                    onRefresh = { onRefreshSub(sub.id) },
+                                    onDelete = { onDeleteSub(sub.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(span = { GridItemSpan(columns) }) {
                 FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
-                    SectionLabel("Подписки")
-                    Spacer(Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        stored.subscriptions.forEach { sub ->
-                            SubscriptionItemRow(
-                                sub = sub,
-                                updating = updatingSubs,
-                                onRefresh = { onRefreshSub(sub.id) },
-                                onDelete = { onDeleteSub(sub.id) },
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                "Поиск по имени, хосту, протоколу...",
+                                fontFamily = GolosFamily,
+                                fontSize = 13.sp,
+                                color = colors.textMuted,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = {
+                            if (search.isNotEmpty()) {
+                                IconButton(onClick = {
+                                    haptics.tick()
+                                    search = ""
+                                }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Очистить", tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.input,
+                            unfocusedContainerColor = colors.input,
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.glassBorder,
+                            focusedTextColor = colors.text1,
+                            unfocusedTextColor = colors.text1,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (groups.size > 1) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            FrostedPillSwitch(
+                                options = groups.map { it to it },
+                                selected = safeGroup,
+                                onSelect = { activeGroup = it },
                             )
                         }
                     }
                 }
             }
-        }
 
-        item {
-            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            "Поиск по имени, хосту, протоколу...",
-                            fontFamily = GolosFamily,
-                            fontSize = 13.sp,
-                            color = colors.textMuted,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
-                    },
-                    trailingIcon = {
-                        if (search.isNotEmpty()) {
-                            IconButton(onClick = { search = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Очистить", tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                            }
+            if (filtered.isEmpty()) {
+                item(span = { GridItemSpan(columns) }) {
+                    val hasSubError = stored.subscriptions.firstOrNull { !it.lastError.isNullOrBlank() }?.lastError
+                    when {
+                        stored.nodes.isEmpty() && hasSubError != null -> {
+                            val err = ErrorHumanizer.humanize(hasSubError)
+                            StatusStateCard(
+                                title = err.title,
+                                message = err.message,
+                                kind = err.kind,
+                                detail = err.detail,
+                                primaryActionLabel = "Обновить подписку",
+                                onPrimaryAction = onRefreshAllSubs,
+                                secondaryActionLabel = "Добавить вручную",
+                                onSecondaryAction = { showAddDialog = true },
+                            )
                         }
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.input,
-                        unfocusedContainerColor = colors.input,
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.glassBorder,
-                        focusedTextColor = colors.text1,
-                        unfocusedTextColor = colors.text1,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (groups.size > 1) {
-                    Spacer(Modifier.height(10.dp))
-                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        FrostedPillSwitch(
-                            options = groups.map { it to it },
-                            selected = safeGroup,
-                            onSelect = { activeGroup = it },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            item {
-                FrostedCard(radius = 24.dp, contentPadding = PaddingValues(20.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = if (stored.nodes.isEmpty()) "Серверов пока нет" else "Ничего не найдено",
-                            fontFamily = GolosFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = colors.text1,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = if (stored.nodes.isEmpty()) {
-                                "Нажмите «Добавить», чтобы вставить подписку Mikan/Marzban/Remnawave, Clash YAML, Sing-Box JSON, Base64 или ссылку узла."
-                            } else {
-                                "Попробуйте изменить поиск или группу."
-                            },
-                            fontFamily = GolosFamily,
-                            fontSize = 12.5.sp,
-                            color = colors.textMuted,
-                        )
-                        if (stored.nodes.isEmpty()) {
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { showAddDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Добавить сервер или подписку", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold)
-                            }
+                        stored.nodes.isEmpty() -> {
+                            StatusStateCard(
+                                title = "Серверов пока нет",
+                                message = "Нажмите «Добавить», чтобы вставить подписку или ссылку сервера (VLESS, Hysteria2, Trojan, SS, TUIC, WG).",
+                                kind = ErrorKind.EMPTY,
+                                icon = Icons.Default.Dns,
+                                primaryActionLabel = "Добавить сервер",
+                                onPrimaryAction = { showAddDialog = true },
+                            )
+                        }
+                        else -> {
+                            StatusStateCard(
+                                title = "Ничего не найдено",
+                                message = "По текущему запросу или группе подходящих серверов нет.",
+                                kind = ErrorKind.EMPTY,
+                                icon = Icons.Default.SearchOff,
+                                primaryActionLabel = "Сбросить фильтры",
+                                onPrimaryAction = {
+                                    search = ""
+                                    activeGroup = "Все"
+                                },
+                            )
                         }
                     }
                 }
-            }
-        } else {
-            items(filtered, key = { it.id }) { node ->
-                val isSelected = stored.settings.selectedServerId == node.id
-                val isConnectedHere = runtimeConn.first == ConnectionState.Connected &&
-                    runtimeConn.second == node.name
-                val isFav = node.id in favIds
-                ServerNodeRow(
-                    node = node,
-                    selected = isSelected,
-                    connectedHere = isConnectedHere,
-                    favorite = isFav,
-                    testing = testingDelays,
-                    onClick = { onSelectServer(node.id) },
-                    onToggleFav = { onToggleFavorite(node.id) },
-                    onDelete = { onDeleteServer(node.id) },
-                )
+            } else {
+                items(filtered, key = { it.id }) { node ->
+                    val isSelected = stored.settings.selectedServerId == node.id
+                    val isConnectedHere = runtimeConn.first == ConnectionState.Connected &&
+                        runtimeConn.second == node.name
+                    val isFav = node.id in favIds
+                    ServerNodeRow(
+                        node = node,
+                        selected = isSelected,
+                        connectedHere = isConnectedHere,
+                        favorite = isFav,
+                        testing = testingDelays,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = AstatMotion.effectsDefault(),
+                            placementSpec = AstatMotion.spatialDefault(),
+                            fadeOutSpec = AstatMotion.effectsFast(),
+                        ),
+                        onClick = { onSelectServer(node.id) },
+                        onToggleFav = { onToggleFavorite(node.id) },
+                        onDelete = { onDeleteServer(node.id) },
+                    )
+                }
             }
         }
     }
@@ -345,7 +387,11 @@ private fun SubscriptionItemRow(
     onDelete: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
-    FrostedNested(radius = 8.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+    val haptics = LocalAstatHaptics.current
+    val view = LocalView.current
+    val errInfo = sub.lastError?.let { ErrorHumanizer.humanize(it) }
+
+    FrostedNested(radius = 14.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -362,24 +408,37 @@ private fun SubscriptionItemRow(
                         FrostedChip(text = "Mikan", accented = true)
                     }
                 }
-                val meta = sub.lastError ?: buildString {
-                    append("Узлов: ${sub.nodeCount}")
-                    if (sub.usedBytes != null && sub.totalBytes != null) {
-                        append(" • ${Formatters.formatBytes(sub.usedBytes)} / ${Formatters.formatBytes(sub.totalBytes)}")
+                if (errInfo != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = errInfo.message,
+                        fontFamily = GolosFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = colors.danger,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    val meta = buildString {
+                        append("Серверов: ${sub.nodeCount}")
+                        if (sub.usedBytes != null && sub.totalBytes != null) {
+                            append(" • ${Formatters.formatBytes(sub.usedBytes)} / ${Formatters.formatBytes(sub.totalBytes)}")
+                        }
+                        if (!sub.updatedAt.isNullOrBlank()) {
+                            append(" • ${sub.updatedAt}")
+                        }
                     }
-                    if (!sub.updatedAt.isNullOrBlank()) {
-                        append(" • ${sub.updatedAt}")
-                    }
+                    Text(
+                        text = meta,
+                        fontFamily = MonoFamily,
+                        fontSize = 10.5.sp,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
                 }
-                Text(
-                    text = meta,
-                    fontFamily = MonoFamily,
-                    fontSize = 10.5.sp,
-                    color = if (sub.lastError != null) colors.danger else colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
                 if (sub.usedBytes != null && sub.totalBytes != null && sub.totalBytes > 0L) {
                     Spacer(Modifier.height(5.dp))
                     val ratio = (sub.usedBytes.toFloat() / sub.totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -394,10 +453,23 @@ private fun SubscriptionItemRow(
                     )
                 }
             }
-            IconButton(onClick = onRefresh, enabled = !updating, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Default.Refresh, contentDescription = "Обновить", tint = colors.text1, modifier = Modifier.size(18.dp))
+            IconButton(
+                onClick = {
+                    haptics.tap(view)
+                    onRefresh()
+                },
+                enabled = !updating,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Обновить подписку", tint = colors.text1, modifier = Modifier.size(18.dp))
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+            IconButton(
+                onClick = {
+                    haptics.tap(view)
+                    onDelete()
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Удалить", tint = colors.danger, modifier = Modifier.size(18.dp))
             }
         }
@@ -411,21 +483,31 @@ private fun ServerNodeRow(
     connectedHere: Boolean,
     favorite: Boolean,
     testing: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onToggleFav: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
+    val haptics = LocalAstatHaptics.current
+    val view = LocalView.current
+    val favScale by animateFloatAsState(
+        targetValue = if (favorite) 1.14f else 1f,
+        animationSpec = AstatMotion.spatialExpressive(),
+        label = "fav_scale",
+    )
+
     FrostedNested(
-        radius = 8.dp,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        modifier = modifier,
+        radius = 20.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         selected = selected,
         onClick = onClick,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = Formatters.countryFlagEmoji(node.countryCode),
@@ -447,7 +529,7 @@ private fun ServerNodeRow(
                         FrostedChip(text = "LIVE", accented = true)
                     }
                 }
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FrostedChip(text = Formatters.protocolChip(node))
                     Text(
@@ -482,15 +564,32 @@ private fun ServerNodeRow(
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
 
-            IconButton(onClick = onToggleFav, modifier = Modifier.size(30.dp)) {
+            IconButton(
+                onClick = {
+                    haptics.favorite(!favorite, view)
+                    onToggleFav()
+                },
+                modifier = Modifier.size(30.dp),
+            ) {
                 Icon(
                     imageVector = if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
                     contentDescription = "Избранное",
                     tint = if (favorite) colors.accent else colors.textMuted,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer {
+                            scaleX = favScale
+                            scaleY = favScale
+                        },
                 )
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+            IconButton(
+                onClick = {
+                    haptics.tap(view)
+                    onDelete()
+                },
+                modifier = Modifier.size(30.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Default.DeleteOutline,
                     contentDescription = "Удалить",
@@ -504,22 +603,23 @@ private fun ServerNodeRow(
 
 @Composable
 private fun SmallGlassAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     busy: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(shape)
             .background(colors.control)
-            .border(1.dp, colors.glassBorder, RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .border(0.75.dp, colors.glassBorder, shape)
+            .bounceClickable(enabled = enabled, scaleTarget = 0.96f, hapticKind = HapticKind.TAP, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = colors.accent)
@@ -532,19 +632,20 @@ private fun SmallGlassAction(
 
 @Composable
 private fun SmallAccentAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(shape)
             .background(colors.accent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .bounceClickable(scaleTarget = 0.96f, hapticKind = HapticKind.TAP, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(icon, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(14.dp))
         Text(label, fontFamily = GolosFamily, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colors.onAccent, maxLines = 1, softWrap = false)
@@ -558,8 +659,9 @@ private fun AddImportDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
+    val haptics = LocalAstatHaptics.current
     val clipboard = LocalClipboardManager.current
-    var mode by remember { mutableStateOf(0) } // 0 = Subscription, 1 = Raw/URI/YAML/JSON
+    var mode by remember { mutableStateOf(0) }
     var subName by remember { mutableStateOf("") }
     var subUrl by remember { mutableStateOf("") }
     var rawText by remember { mutableStateOf("") }
@@ -571,11 +673,16 @@ private fun AddImportDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
+                .background(Color.Black.copy(alpha = 0.56f))
                 .padding(18.dp),
             contentAlignment = Alignment.Center,
         ) {
-            FrostedCard(radius = 24.dp, isModal = true, contentPadding = PaddingValues(16.dp)) {
+            FrostedCard(
+                modifier = Modifier.widthIn(max = 540.dp),
+                radius = 24.dp,
+                isModal = true,
+                contentPadding = PaddingValues(18.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -617,7 +724,7 @@ private fun AddImportDialog(
                         onValueChange = { subName = it },
                         singleLine = true,
                         label = { Text("Название (необязательно)", fontFamily = GolosFamily, fontSize = 12.sp) },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = tfColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -628,7 +735,7 @@ private fun AddImportDialog(
                         singleLine = true,
                         label = { Text("Ссылка подписки (https://...)", fontFamily = GolosFamily, fontSize = 12.sp) },
                         leadingIcon = { Icon(Icons.Default.Link, contentDescription = null, tint = colors.textMuted) },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = tfColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -639,24 +746,26 @@ private fun AddImportDialog(
                         minLines = 4,
                         maxLines = 8,
                         label = { Text("vless://, hy2://, trojan://, ss://, tuic://, wg://, YAML, JSON", fontFamily = GolosFamily, fontSize = 11.5.sp) },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = tfColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
                         onClick = {
+                            haptics.tap()
                             val clip = clipboard.getText()?.text.orEmpty()
                             if (clip.isNotBlank()) {
                                 if (mode == 0) subUrl = clip.trim() else rawText = clip
                             }
                         },
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -666,10 +775,12 @@ private fun AddImportDialog(
                     }
                     Button(
                         onClick = {
+                            haptics.tap()
                             if (mode == 0) onAddSubscription(subName, subUrl)
                             else onImportRaw(rawText)
                         },
                         enabled = if (mode == 0) subUrl.isNotBlank() else rawText.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                         modifier = Modifier.weight(1.3f),
                     ) {

@@ -2,6 +2,7 @@ package com.remontyash.relay.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -10,7 +11,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +73,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,19 +83,26 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.remontyash.relay.core.ErrorHumanizer
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.ServerNode
 import com.remontyash.relay.data.StoredRelayState
 import com.remontyash.relay.ui.components.AstatHeaderTitle
+import com.remontyash.relay.ui.components.AstatWidthClass
 import com.remontyash.relay.ui.components.FrostedCard
 import com.remontyash.relay.ui.components.FrostedChip
 import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedToggle
+import com.remontyash.relay.ui.components.LocalAstatWidthClass
 import com.remontyash.relay.ui.components.LumenPingMeter
 import com.remontyash.relay.ui.components.SectionLabel
+import com.remontyash.relay.ui.components.StatusStateCard
 import com.remontyash.relay.ui.components.bounceClickable
+import com.remontyash.relay.ui.haptics.HapticKind
+import com.remontyash.relay.ui.haptics.LocalAstatHaptics
+import com.remontyash.relay.ui.theme.AstatMotion
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
@@ -103,9 +112,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.sin
 
-private val RippleEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+private val BloomEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @Composable
 fun HomeScreen(
@@ -128,8 +138,13 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val widthClass = LocalAstatWidthClass.current
+    val haptics = LocalAstatHaptics.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val settings = stored.settings
+    val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 96.dp else 24.dp
+
     val headerSlice by remember(runtimeFlow) {
         runtimeFlow.map { Triple(it.connectionState, it.activeProxyName, it.connectedSinceEpochSec) }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = Triple(ConnectionState.Disconnected, "", 0L))
@@ -153,29 +168,29 @@ fun HomeScreen(
         is ConnectionState.Error -> colors.danger
         ConnectionState.Disconnected -> colors.textMuted
     }
-    val dotColor by animateColorAsState(targetDotColor, tween(220), label = "dot_color")
+    val dotColor by animateColorAsState(targetDotColor, AstatMotion.effectsDefault(), label = "dot_color")
 
     val statusText = when (connState) {
         ConnectionState.Disconnected -> "Отключено"
         ConnectionState.Connecting -> "Подключение..."
         ConnectionState.Connected -> "Подключено · TUN Mode"
         ConnectionState.Disconnecting -> "Отключение..."
-        is ConnectionState.Error -> connState.message
+        is ConnectionState.Error -> "Ошибка подключения"
     }
 
     val smartOn = settings.routingMode == RoutingMode.ALL_EXCEPT_RU
 
-    // Concentric 3-ring ripple on Connected transition + subtle 3.5s breathing ring while active.
-    val rippleProgress = remember { Animatable(1f) }
+    // Velvet luminous halo bloom on Connected transition + whisper-soft aura breath while active.
+    val bloomProgress = remember { Animatable(1f) }
     val prevConnRef = remember { arrayOf<ConnectionState>(connState) }
     LaunchedEffect(connState) {
         val prev = prevConnRef[0]
         prevConnRef[0] = connState
         if (connState == ConnectionState.Connected && prev != ConnectionState.Connected) {
-            rippleProgress.snapTo(0f)
-            rippleProgress.animateTo(
+            bloomProgress.snapTo(0f)
+            bloomProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 1400, easing = RippleEasing),
+                animationSpec = tween(durationMillis = 1250, easing = BloomEasing),
             )
         }
     }
@@ -192,70 +207,48 @@ fun HomeScreen(
                 val frameNs = withFrameNanos { it }
                 val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
                 lastNs = frameNs
-                breathPhase = (breathPhase + dt / 3.5f) % 1f
+                breathPhase = (breathPhase + dt / 4.2f) % 1f
             }
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Compact Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AstatHeaderTitle(modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.card1)
-                    .border(1.dp, colors.glassBorder, RoundedCornerShape(8.dp))
-                    .bounceClickable(scaleTarget = 0.92f, haptic = true, onClick = onOpenMinigames),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "✦",
-                    fontSize = 14.sp,
-                    color = colors.text2,
-                )
-            }
-        }
-
-        // Main Hero Connection Panel
+    val heroCard: @Composable (Modifier) -> Unit = { cardModifier ->
         FrostedCard(
-            modifier = Modifier.graphicsLayer(),
+            modifier = cardModifier,
             radius = 24.dp,
             connectedGlow = isConnected,
             contentPadding = PaddingValues(16.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = AstatMotion.spatialDefault()),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                 ConnectionStatusDot(
                     dotColor = dotColor,
                     pulsing = isConnected || isTransitioning,
                 )
-                Text(
-                    text = statusText,
-                    fontFamily = GolosFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = if (connState is ConnectionState.Error) colors.danger else colors.text2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                AnimatedContent(
+                    targetState = statusText,
+                    transitionSpec = { fadeIn(AstatMotion.effectsFast()) togetherWith fadeOut(tween(110)) },
                     modifier = Modifier.weight(1f),
-                )
+                    label = "status_text_anim",
+                ) { label ->
+                    Text(
+                        text = label,
+                        fontFamily = GolosFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = if (connState is ConnectionState.Error) colors.danger else colors.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 SessionTimerText(
                     connected = isConnected,
                     connectedSinceEpochSec = connectedSinceEpochSec,
@@ -264,7 +257,6 @@ fun HomeScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // Node row + Power button with Ripple
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -292,15 +284,28 @@ fun HomeScreen(
                         )
                         if (activeNode != null) {
                             val fav = activeNode.id in settings.favoriteServerIds
+                            val favScale by animateFloatAsState(
+                                targetValue = if (fav) 1.14f else 1f,
+                                animationSpec = AstatMotion.spatialExpressive(),
+                                label = "home_fav_scale",
+                            )
                             IconButton(
-                                onClick = { onToggleFavorite(activeNode.id) },
+                                onClick = {
+                                    haptics.favorite(!fav, view)
+                                    onToggleFavorite(activeNode.id)
+                                },
                                 modifier = Modifier.size(26.dp),
                             ) {
                                 Icon(
                                     imageVector = if (fav) Icons.Default.Star else Icons.Default.StarBorder,
                                     contentDescription = "Избранное",
                                     tint = if (fav) colors.accent else colors.textMuted,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer {
+                                            scaleX = favScale
+                                            scaleY = favScale
+                                        },
                                 )
                             }
                         }
@@ -328,7 +333,6 @@ fun HomeScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Centered Power Action Row with Concentric Ripple Canvas
             val btnBgTarget = when (connState) {
                 ConnectionState.Connected -> colors.accentSoft
                 ConnectionState.Connecting -> colors.warn.copy(alpha = 0.14f)
@@ -336,10 +340,10 @@ fun HomeScreen(
                 else -> if (stored.nodes.isEmpty()) colors.card2 else colors.accent
             }
             val btnBorderTarget = when (connState) {
-                ConnectionState.Connected -> colors.accent
-                ConnectionState.Connecting -> colors.warn
+                ConnectionState.Connected -> colors.accent.copy(alpha = 0.72f)
+                ConnectionState.Connecting -> colors.warn.copy(alpha = 0.72f)
                 ConnectionState.Disconnecting -> colors.glassBorder
-                else -> if (stored.nodes.isEmpty()) colors.glassBorder else colors.accent
+                else -> if (stored.nodes.isEmpty()) colors.glassBorder else colors.accent.copy(alpha = 0.85f)
             }
             val btnFgTarget = when (connState) {
                 ConnectionState.Connected -> colors.accent
@@ -347,55 +351,66 @@ fun HomeScreen(
                 ConnectionState.Disconnecting -> colors.text2
                 else -> if (stored.nodes.isEmpty()) colors.text1 else colors.onAccent
             }
-            val btnBg by animateColorAsState(btnBgTarget, tween(180), label = "conn_bg")
-            val btnBorder by animateColorAsState(btnBorderTarget, tween(180), label = "conn_border")
-            val btnFg by animateColorAsState(btnFgTarget, tween(180), label = "conn_fg")
+            val btnBg by animateColorAsState(btnBgTarget, AstatMotion.effectsDefault(), label = "conn_bg")
+            val btnBorder by animateColorAsState(btnBorderTarget, AstatMotion.effectsDefault(), label = "conn_border")
+            val btnFg by animateColorAsState(btnFgTarget, AstatMotion.effectsDefault(), label = "conn_fg")
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Power button with concentric ripple rings
                 val btnAction = {
                     if (!isActive && stored.nodes.isEmpty()) onOpenServers()
                     else onConnectToggle()
                 }
                 Box(
                     modifier = Modifier
-                        .size(66.dp)
+                        .size(72.dp)
                         .onGloballyPositioned { coords ->
                             onPowerButtonPositioned(coords.boundsInRoot().center)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
+                    // Soft velvet radial bloom + gentle breath aura (no sharp concentric stroke rings)
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val baseRadius = 29.dp.toPx()
-                        val strokePx = 1.5.dp.toPx()
-                        val rp = rippleProgress.value
-                        if (rp in 0.001f..0.999f) {
-                            val delays = floatArrayOf(0f, 0.13f, 0.26f)
-                            for (delayPhase in delays) {
-                                val localT = ((rp - delayPhase) / (1f - delayPhase)).coerceIn(0f, 1f)
-                                if (localT > 0f && localT < 1f) {
-                                    val radius = baseRadius + baseRadius * 2.5f * localT
-                                    val alpha = 0.58f * (1f - localT)
-                                    drawCircle(
-                                        color = colors.accent.copy(alpha = alpha),
-                                        radius = radius,
-                                        style = Stroke(width = strokePx),
-                                    )
-                                }
+                        val baseRad = 29.dp.toPx()
+                        val bp = bloomProgress.value
+                        if (bp in 0.002f..0.998f) {
+                            val haloRad = baseRad * (1.05f + 1.55f * bp.pow(0.70f))
+                            val env = ((bp / 0.14f).coerceIn(0f, 1f) * (1f - bp).pow(1.45f)).coerceIn(0f, 1f)
+                            val alpha = 0.34f * env
+                            if (alpha > 0.004f) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            colors.accent.copy(alpha = alpha),
+                                            colors.accent.copy(alpha = alpha * 0.35f),
+                                            Color.Transparent,
+                                        ),
+                                        center = center,
+                                        radius = haloRad,
+                                    ),
+                                    radius = haloRad,
+                                    center = center,
+                                )
                             }
                         }
                         if (isConnected) {
                             val wave = (0.5f - 0.5f * sin(breathPhase * 2f * PI + PI / 2)).toFloat()
-                            val bRadius = baseRadius * (1.06f + 0.16f * wave)
-                            val bAlpha = 0.06f + 0.08f * wave
+                            val auraRad = baseRad * (1.18f + 0.16f * wave)
+                            val auraAlpha = 0.10f + 0.07f * wave
                             drawCircle(
-                                color = colors.accent.copy(alpha = bAlpha),
-                                radius = bRadius,
-                                style = Stroke(width = strokePx),
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        colors.accent.copy(alpha = auraAlpha),
+                                        Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = auraRad,
+                                ),
+                                radius = auraRad,
+                                center = center,
                             )
                         }
                     }
@@ -405,11 +420,11 @@ fun HomeScreen(
                             .size(60.dp)
                             .clip(CircleShape)
                             .background(btnBg)
-                            .border(1.5.dp, btnBorder, CircleShape)
+                            .border(1.25.dp, btnBorder, CircleShape)
                             .bounceClickable(
                                 enabled = connState != ConnectionState.Disconnecting,
-                                scaleTarget = 0.94f,
-                                haptic = true,
+                                scaleTarget = 0.93f,
+                                hapticKind = HapticKind.TAP,
                                 onClick = btnAction,
                             ),
                         contentAlignment = Alignment.Center,
@@ -417,8 +432,10 @@ fun HomeScreen(
                         AnimatedContent(
                             targetState = Triple(connState, stored.nodes.isEmpty(), isActive),
                             transitionSpec = {
-                                (fadeIn(tween(150)) + scaleIn(initialScale = 0.92f, animationSpec = spring(stiffness = 460f))) togetherWith
-                                    fadeOut(tween(110))
+                                (fadeIn(AstatMotion.effectsFast()) + scaleIn(
+                                    initialScale = 0.90f,
+                                    animationSpec = AstatMotion.spatialFast(),
+                                )) togetherWith fadeOut(tween(110))
                             },
                             label = "power_icon",
                         ) { (state, emptyNodes, _) ->
@@ -444,10 +461,9 @@ fun HomeScreen(
                     }
                 }
 
-                // Selector Strip
                 FrostedNested(
-                    radius = 14.dp,
-                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
+                    radius = 16.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     onClick = onOpenServers,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -463,7 +479,7 @@ fun HomeScreen(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = if (stored.nodes.isEmpty()) "Добавить узел..." else "Узлы (${stored.nodes.size})",
+                            text = if (stored.nodes.isEmpty()) "Добавить сервер..." else "Серверы (${stored.nodes.size})",
                             fontFamily = GolosFamily,
                             fontSize = 12.5.sp,
                             color = colors.text2,
@@ -481,17 +497,16 @@ fun HomeScreen(
                     }
                 }
 
-                // Restart core button
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(colors.control)
-                        .border(1.dp, colors.glassBorder, RoundedCornerShape(8.dp))
+                        .border(0.75.dp, colors.glassBorder, RoundedCornerShape(14.dp))
                         .bounceClickable(
                             enabled = stored.nodes.isNotEmpty() && !isTransitioning,
                             scaleTarget = 0.94f,
-                            haptic = true,
+                            hapticKind = HapticKind.TAP,
                             onClick = onRestartCore,
                         ),
                     contentAlignment = Alignment.Center,
@@ -504,10 +519,31 @@ fun HomeScreen(
                     )
                 }
             }
-        }
 
-        // Compact Switch List with 1px Dividers
+            if (connState is ConnectionState.Error) {
+                Spacer(Modifier.height(12.dp))
+                val humanized = ErrorHumanizer.humanize(connState.message)
+                StatusStateCard(
+                    title = humanized.title,
+                    message = humanized.message,
+                    kind = humanized.kind,
+                    detail = humanized.detail,
+                    compact = true,
+                    primaryActionLabel = if (stored.nodes.isNotEmpty()) "Повторить" else "Добавить сервер",
+                    onPrimaryAction = {
+                        if (stored.nodes.isNotEmpty()) onRestartCore() else onOpenServers()
+                    },
+                    secondaryActionLabel = "Проверить сеть",
+                    onSecondaryAction = onOpenPulse,
+                )
+            }
+            }
+        }
+    }
+
+    val switchesCard: @Composable (Modifier) -> Unit = { cardModifier ->
         FrostedCard(
+            modifier = cardModifier,
             radius = 24.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
@@ -534,7 +570,10 @@ fun HomeScreen(
                 }
                 FrostedToggle(checked = smartOn, onCheckedChange = onToggleSmartRu)
                 IconButton(
-                    onClick = onOpenSettings,
+                    onClick = {
+                        haptics.tap(view)
+                        onOpenSettings()
+                    },
                     modifier = Modifier.size(28.dp),
                 ) {
                     Icon(
@@ -546,12 +585,12 @@ fun HomeScreen(
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = colors.divider)
+            HorizontalDivider(thickness = 0.75.dp, color = colors.divider)
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .bounceClickable(onClick = onOpenSplitTunneling)
+                    .bounceClickable(hapticKind = HapticKind.TAP, onClick = onOpenSplitTunneling)
                     .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -578,9 +617,11 @@ fun HomeScreen(
                 )
             }
         }
+    }
 
-        // Dense Bottom Telemetry Strip (Speed + Sparkline + Ping + Pulse)
+    val telemetryCard: @Composable (Modifier) -> Unit = { cardModifier ->
         FrostedCard(
+            modifier = cardModifier,
             radius = 24.dp,
             contentPadding = PaddingValues(0.dp),
         ) {
@@ -596,7 +637,7 @@ fun HomeScreen(
                         .weight(1.1f)
                         .padding(12.dp),
                 )
-                VerticalDivider(thickness = 1.dp, color = colors.divider)
+                VerticalDivider(thickness = 0.75.dp, color = colors.divider)
                 DelayStripCell(
                     runtimeFlow = runtimeFlow,
                     fallbackDelayMs = activeNode?.delayMs,
@@ -609,12 +650,12 @@ fun HomeScreen(
                 )
             }
 
-            HorizontalDivider(thickness = 1.dp, color = colors.divider)
+            HorizontalDivider(thickness = 0.75.dp, color = colors.divider)
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .bounceClickable(onClick = onOpenPulse)
+                    .bounceClickable(hapticKind = HapticKind.TAP, onClick = onOpenPulse)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -644,10 +685,70 @@ fun HomeScreen(
             }
         }
     }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 1040.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = bottomInset),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AstatHeaderTitle(modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.card1)
+                        .border(0.75.dp, colors.glassBorder, RoundedCornerShape(12.dp))
+                        .bounceClickable(scaleTarget = 0.92f, hapticKind = HapticKind.TAP, onClick = onOpenMinigames),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✦",
+                        fontSize = 14.sp,
+                        color = colors.text2,
+                    )
+                }
+            }
+
+            if (widthClass == AstatWidthClass.COMPACT) {
+                heroCard(Modifier.fillMaxWidth())
+                switchesCard(Modifier.fillMaxWidth())
+                telemetryCard(Modifier.fillMaxWidth())
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    heroCard(Modifier.weight(1.08f))
+                    Column(
+                        modifier = Modifier.weight(0.92f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        switchesCard(Modifier.fillMaxWidth())
+                        telemetryCard(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun ConnectionStatusDot(dotColor: androidx.compose.ui.graphics.Color, pulsing: Boolean) {
+private fun ConnectionStatusDot(dotColor: Color, pulsing: Boolean) {
     val scale = if (pulsing) {
         val pulseTransition = rememberInfiniteTransition(label = "conn_pulse")
         pulseTransition.animateFloat(
@@ -730,7 +831,7 @@ private fun SpeedStripCell(
     val fillPath = remember { Path() }
 
     Column(
-        modifier = modifier.bounceClickable(scaleTarget = 0.98f, onClick = onOpenTraffic),
+        modifier = modifier.bounceClickable(scaleTarget = 0.98f, hapticKind = HapticKind.TAP, onClick = onOpenTraffic),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -790,7 +891,7 @@ private fun SpeedStripCell(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(26.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(colors.input),
         ) {
             val pts = history.toList()
@@ -847,7 +948,7 @@ private fun DelayStripCell(
         modifier = modifier.bounceClickable(
             enabled = !testingDelays && hasNodes,
             scaleTarget = 0.98f,
-            haptic = true,
+            hapticKind = HapticKind.TAP,
             onClick = onTestDelays,
         ),
         verticalArrangement = Arrangement.SpaceBetween,

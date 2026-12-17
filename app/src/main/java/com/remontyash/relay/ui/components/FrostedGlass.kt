@@ -3,8 +3,6 @@ package com.remontyash.relay.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,16 +51,18 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.remontyash.relay.core.AppBrand
+import com.remontyash.relay.ui.haptics.HapticKind
+import com.remontyash.relay.ui.haptics.LocalAstatHaptics
+import com.remontyash.relay.ui.theme.AstatMotion
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
@@ -72,16 +72,20 @@ fun Modifier.bounceClickable(
     enabled: Boolean = true,
     scaleTarget: Float = 0.97f,
     haptic: Boolean = false,
+    hapticKind: HapticKind? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) scaleTarget else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 550f),
+        animationSpec = AstatMotion.spatialFast(),
         label = "bounce_scale",
     )
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAstatHaptics.current
+    val view = LocalView.current
+    val effectiveKind = hapticKind ?: if (haptic) HapticKind.TAP else HapticKind.NONE
+
     this
         .graphicsLayer {
             scaleX = scale
@@ -92,17 +96,18 @@ fun Modifier.bounceClickable(
             indication = null,
             enabled = enabled,
             onClick = {
-                if (haptic) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                haptics.perform(effectiveKind, view)
                 onClick()
             },
         )
 }
 
-private fun DrawScope.drawOutsideSoftShadow(
+internal fun DrawScope.drawOutsideSoftShadow(
     radiusPx: Float,
     shadowColor: Color,
     shadowPath: Path,
 ) {
+    if (shadowColor.alpha <= 0.005f) return
     shadowPath.reset()
     shadowPath.addRoundRect(
         RoundRect(
@@ -113,7 +118,7 @@ private fun DrawScope.drawOutsideSoftShadow(
     clipPath(shadowPath, clipOp = ClipOp.Difference) {
         val spreads = floatArrayOf(1.5.dp.toPx(), 4.5.dp.toPx(), 9.dp.toPx())
         val yOffsets = floatArrayOf(1.5.dp.toPx(), 3.dp.toPx(), 6.dp.toPx())
-        val alphas = floatArrayOf(0.45f, 0.28f, 0.14f)
+        val alphas = floatArrayOf(0.40f, 0.24f, 0.12f)
         for (i in spreads.indices) {
             val s = spreads[i]
             val dy = yOffsets[i]
@@ -143,18 +148,23 @@ fun FrostedCard(
     var posInRoot by remember { mutableStateOf(Offset.Zero) }
     val shadowPath = remember { Path() }
 
-    val rimBrush = remember(
-        colors.specularTop,
-        colors.glassBorder,
-        colors.specularBottom,
-        colors.accent,
-        connectedGlow,
-    ) {
+    val bottomRimTarget = if (connectedGlow) {
+        colors.accent.copy(alpha = 0.26f)
+    } else {
+        colors.specularBottom
+    }
+    val bottomRim by animateColorAsState(
+        targetValue = bottomRimTarget,
+        animationSpec = AstatMotion.effectsDefault(),
+        label = "card_rim_bottom",
+    )
+
+    val rimBrush = remember(colors.specularTop, colors.glassBorder, bottomRim) {
         Brush.linearGradient(
             colors = listOf(
                 colors.specularTop,
                 colors.glassBorder,
-                if (connectedGlow) colors.accent.copy(alpha = 0.56f) else colors.specularBottom,
+                bottomRim,
             ),
         )
     }
@@ -167,7 +177,12 @@ fun FrostedCard(
         if (isModal) {
             Brush.verticalGradient(listOf(colors.modal, colors.modal))
         } else {
-            Brush.verticalGradient(listOf(colors.card1, colors.card1.copy(alpha = (colors.card1.alpha + 0.08f).coerceAtMost(0.95f))))
+            Brush.verticalGradient(
+                listOf(
+                    colors.card1,
+                    colors.card1.copy(alpha = (colors.card1.alpha + 0.06f).coerceAtMost(0.95f)),
+                ),
+            )
         }
     }
 
@@ -193,7 +208,6 @@ fun FrostedCard(
                     backdrop.blurredLayer.size.width > 0 &&
                     backdrop.blurredLayer.size.height > 0
                 if (canBlur && backdrop != null) {
-                    // Subscribe draw phase to backdrop clocks without recomposition
                     @Suppress("UNUSED_VARIABLE")
                     val clock = backdrop.animClock
                     @Suppress("UNUSED_VARIABLE")
@@ -226,11 +240,19 @@ fun FrostedNested(
 ) {
     val colors = LocalRelayColors.current
     val shape = remember(radius) { RoundedCornerShape(radius) }
-    val bgColor = if (selected) colors.rowSelected else colors.card2
-    val borderColor = if (selected) colors.accent.copy(alpha = 0.56f) else colors.glassBorder
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) colors.rowSelected else colors.card2,
+        animationSpec = AstatMotion.effectsFast(),
+        label = "nested_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.accent.copy(alpha = 0.40f) else colors.glassBorder,
+        animationSpec = AstatMotion.effectsFast(),
+        label = "nested_border",
+    )
 
     val clickableMod = if (onClick != null) {
-        Modifier.bounceClickable(haptic = true, onClick = onClick)
+        Modifier.bounceClickable(hapticKind = HapticKind.TAP, onClick = onClick)
     } else {
         Modifier
     }
@@ -239,7 +261,7 @@ fun FrostedNested(
         modifier = modifier
             .clip(shape)
             .background(bgColor)
-            .border(1.dp, borderColor, shape)
+            .border(0.75.dp, borderColor, shape)
             .then(clickableMod)
             .padding(contentPadding),
     ) {
@@ -254,15 +276,27 @@ fun FrostedChip(
     accented: Boolean = false,
 ) {
     val colors = LocalRelayColors.current
+    val bg by animateColorAsState(
+        targetValue = if (accented) colors.accentSoft else colors.chip,
+        animationSpec = AstatMotion.effectsFast(),
+        label = "chip_bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (accented) colors.accent else colors.chipFg,
+        animationSpec = AstatMotion.effectsFast(),
+        label = "chip_fg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (accented) colors.accent.copy(alpha = 0.28f) else colors.glassBorder,
+        animationSpec = AstatMotion.effectsFast(),
+        label = "chip_border",
+    )
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
-        color = if (accented) colors.accentSoft else colors.chip,
-        contentColor = if (accented) colors.accent else colors.chipFg,
-        border = BorderStroke(
-            1.dp,
-            if (accented) colors.accent.copy(alpha = 0.34f) else colors.glassBorder,
-        ),
+        color = bg,
+        contentColor = fg,
+        border = BorderStroke(0.75.dp, border),
     ) {
         Text(
             text = text,
@@ -270,6 +304,7 @@ fun FrostedChip(
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
         )
     }
@@ -282,15 +317,16 @@ fun FrostedToggle(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAstatHaptics.current
+    val view = LocalView.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) colors.accent else colors.toggleOff,
-        animationSpec = tween(160),
+        animationSpec = AstatMotion.effectsFast(),
         label = "toggle_track",
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 16.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        animationSpec = AstatMotion.spatialFast(),
         label = "toggle_thumb",
     )
 
@@ -303,8 +339,9 @@ fun FrostedToggle(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCheckedChange(!checked)
+                    val next = !checked
+                    haptics.toggle(next, view)
+                    onCheckedChange(next)
                 },
             )
             .padding(3.dp),
@@ -380,12 +417,18 @@ fun LumenPingMeter(
         for (i in 0 until segments) {
             val active = i < targetActive
             val alpha = if (active) 0.55f + 0.45f * ((i + 1).toFloat() / segments) else 1f
+            val targetSegCol = if (active) segColor.copy(alpha = alpha) else colors.item
+            val animatedSegCol by animateColorAsState(
+                targetValue = targetSegCol,
+                animationSpec = AstatMotion.effectsDefault(),
+                label = "ping_seg_$i",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(10.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(if (active) segColor.copy(alpha = alpha) else colors.item)
+                    .background(animatedSegCol)
             )
         }
     }
@@ -460,29 +503,48 @@ fun FrostedBottomBar(
         items.forEach { item ->
             val selected = item.id == selectedId
             val tileShape = RoundedCornerShape(16.dp)
+            val tileBg by animateColorAsState(
+                targetValue = if (selected) colors.accentSoft else Color.Transparent,
+                animationSpec = AstatMotion.effectsFast(),
+                label = "nav_tile_bg",
+            )
+            val tileBorder by animateColorAsState(
+                targetValue = if (selected) colors.accent.copy(alpha = 0.28f) else Color.Transparent,
+                animationSpec = AstatMotion.effectsFast(),
+                label = "nav_tile_border",
+            )
+            val tileTint by animateColorAsState(
+                targetValue = if (selected) colors.accent else colors.text2,
+                animationSpec = AstatMotion.effectsFast(),
+                label = "nav_tile_tint",
+            )
+            val iconScale by animateFloatAsState(
+                targetValue = if (selected) 1.08f else 1f,
+                animationSpec = AstatMotion.spatialFast(),
+                label = "nav_icon_scale",
+            )
+
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(tileShape)
-                    .then(
-                        if (selected) {
-                            Modifier
-                                .background(colors.accentSoft)
-                                .border(0.75.dp, colors.accent.copy(alpha = 0.42f), tileShape)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .bounceClickable(scaleTarget = 0.96f, haptic = true) { onSelect(item.id) }
-                    .padding(vertical = 4.dp),
+                    .background(tileBg)
+                    .border(0.75.dp, tileBorder, tileShape)
+                    .bounceClickable(scaleTarget = 0.96f, hapticKind = HapticKind.TICK) { onSelect(item.id) }
+                    .padding(vertical = 5.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = item.icon,
                         contentDescription = item.label,
-                        tint = if (selected) colors.accent else colors.text2,
-                        modifier = Modifier.size(18.dp),
+                        tint = tileTint,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            },
                     )
                     Spacer(Modifier.height(1.dp))
                     Text(
@@ -491,7 +553,7 @@ fun FrostedBottomBar(
                         fontSize = 9.5.sp,
                         lineHeight = 11.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) colors.accent else colors.text2,
+                        color = tileTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -515,25 +577,33 @@ fun <T> FrostedPillSwitch(
         modifier = modifier
             .clip(outerShape)
             .background(colors.pillTrack)
-            .border(1.dp, colors.glassBorder, outerShape)
+            .border(0.75.dp, colors.glassBorder, outerShape)
             .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEach { (value, label) ->
             val active = value == selected
+            val activeBg by animateColorAsState(
+                targetValue = if (active) colors.control else Color.Transparent,
+                animationSpec = AstatMotion.effectsFast(),
+                label = "pill_bg",
+            )
+            val activeBorder by animateColorAsState(
+                targetValue = if (active) colors.glassBorder else Color.Transparent,
+                animationSpec = AstatMotion.effectsFast(),
+                label = "pill_border",
+            )
+            val textColor by animateColorAsState(
+                targetValue = if (active) colors.text1 else colors.text2,
+                animationSpec = AstatMotion.effectsFast(),
+                label = "pill_text",
+            )
             Box(
                 modifier = Modifier
                     .clip(innerShape)
-                    .then(
-                        if (active) {
-                            Modifier
-                                .background(colors.control)
-                                .border(1.dp, colors.glassBorder, innerShape)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .bounceClickable(scaleTarget = 0.96f) { onSelect(value) }
+                    .background(activeBg)
+                    .border(0.75.dp, activeBorder, innerShape)
+                    .bounceClickable(scaleTarget = 0.96f, hapticKind = HapticKind.TICK) { onSelect(value) }
                     .padding(horizontal = 11.dp, vertical = 5.5.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -542,7 +612,7 @@ fun <T> FrostedPillSwitch(
                     fontFamily = GolosFamily,
                     fontSize = 11.5.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) colors.text1 else colors.text2,
+                    color = textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

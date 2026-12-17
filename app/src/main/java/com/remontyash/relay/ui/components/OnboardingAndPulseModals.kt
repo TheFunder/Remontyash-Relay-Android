@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,7 +70,7 @@ import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.ui.theme.glassPaletteFor
 import java.util.Locale
 
-fun isVersionBefore321(version: String?): Boolean {
+fun isVersionBefore330(version: String?): Boolean {
     if (version == null) return false
     val parts = version.trim()
         .removePrefix("v")
@@ -79,8 +80,7 @@ fun isVersionBefore321(version: String?): Boolean {
         .map { it.toIntOrNull() ?: 0 }
     val maj = parts.getOrElse(0) { 0 }
     val min = parts.getOrElse(1) { 0 }
-    val patch = parts.getOrElse(2) { 0 }
-    return maj < 3 || (maj == 3 && (min < 2 || (min == 2 && patch < 1)))
+    return maj < 3 || (maj == 3 && min < 3)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -105,6 +105,7 @@ fun OnboardingModal(
     ) {
         Box(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
@@ -145,7 +146,7 @@ fun OnboardingModal(
                 when (step) {
                     1 -> {
                         Text(
-                            text = "Добро пожаловать в ASTAT 3.2.1",
+                            text = "Добро пожаловать в ASTAT ${AppBrand.RELEASE_VERSION}",
                             fontFamily = UnboundedFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 18.sp,
@@ -175,15 +176,15 @@ fun OnboardingModal(
                             BackdropPreset.entries.forEach { preset ->
                                 val active = settings.backdropPreset == preset
                                 val pal = remember(preset, settings.darkMode) { glassPaletteFor(preset, settings.darkMode) }
-                                val chipShape = RoundedCornerShape(9.dp)
+                                val chipShape = RoundedCornerShape(12.dp)
                                 Row(
                                     modifier = Modifier
                                         .clip(chipShape)
                                         .background(if (active) colors.rowSelected else colors.card2)
                                         .border(
                                             BorderStroke(
-                                                1.dp,
-                                                if (active) colors.accent.copy(alpha = 0.65f) else colors.glassBorder,
+                                                0.75.dp,
+                                                if (active) colors.accent.copy(alpha = 0.55f) else colors.glassBorder,
                                             ),
                                             chipShape,
                                         )
@@ -199,7 +200,7 @@ fun OnboardingModal(
                                             .size(11.dp)
                                             .clip(CircleShape)
                                             .background(Brush.linearGradient(listOf(pal.swatchStart, pal.swatchEnd)))
-                                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                                     )
                                     Text(
                                         text = preset.label,
@@ -217,12 +218,12 @@ fun OnboardingModal(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            OutlinedButton(onClick = onFinish, shape = RoundedCornerShape(8.dp)) {
+                            OutlinedButton(onClick = onFinish, shape = RoundedCornerShape(14.dp)) {
                                 Text("Пропустить", fontFamily = GolosFamily, color = colors.text2)
                             }
                             Button(
                                 onClick = { step = 2 },
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                             ) {
                                 Text("Далее", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
@@ -240,7 +241,7 @@ fun OnboardingModal(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Вставьте ссылку подписки (Mikan, Remnawave, Marzban) или URI узла (vless://, hy2://, trojan://).",
+                            text = "Вставьте ссылку подписки (Mikan, Remnawave, Marzban) или URI сервера (vless://, hy2://, trojan://).",
                             fontFamily = GolosFamily,
                             fontSize = 12.5.sp,
                             color = colors.text2,
@@ -361,9 +362,10 @@ fun WhatsNewModal(
     val colors = LocalRelayColors.current
     val items = remember {
         listOf(
-            "Полный редизайн гласморфизма 3.2.1: матовые карточки с реальным рассеянным размытием фона, тонкой световой кромкой и мягкой внешней тенью.",
-            "Плавающая объёмная фигура на AGSL и Compose Canvas без лишнего шума и полос — меняется под каждую из 7 тем и светлую/тёмную палитру в настройках.",
-            "Световая волна (Ripple) от кнопки подключения мягко проходит по фону и фигуре сквозь полупрозрачное стекло при чистом бренде ASTAT.",
+            "Обновлённая светлая тема без лишнего затемнения и спокойные, аккуратные границы стеклянных карточек.",
+            "12 палитр атмосферы фона и точная настройка выразительности, насыщенности и оттенка с плавным перетеканием тем.",
+            "Продуманный тактильный отклик, мягкие физические анимации и деликатный световой эффект при подключении.",
+            "Гармонизированный экран «Серверы», дружелюбные карточки ошибок и адаптация под планшеты.",
         )
     }
 
@@ -373,6 +375,7 @@ fun WhatsNewModal(
     ) {
         Box(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
@@ -382,10 +385,10 @@ fun WhatsNewModal(
                 isModal = true,
                 contentPadding = PaddingValues(18.dp),
             ) {
-                FrostedChip(text = "ЧТО НОВОГО · V3.2.1", accented = true)
+                FrostedChip(text = "ЧТО НОВОГО · V${AppBrand.RELEASE_VERSION}", accented = true)
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "ASTAT 3.2.1",
+                    text = "ASTAT ${AppBrand.RELEASE_VERSION}",
                     fontFamily = UnboundedFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,
@@ -394,7 +397,7 @@ fun WhatsNewModal(
                 Spacer(Modifier.height(10.dp))
                 items.forEach { line ->
                     FrostedNested(
-                        radius = 8.dp,
+                        radius = 14.dp,
                         contentPadding = PaddingValues(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -412,14 +415,14 @@ fun WhatsNewModal(
                             onClose()
                             onLaunchPulse()
                         },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Открыть Pulse", fontFamily = GolosFamily, color = colors.accent, maxLines = 1)
                     }
                     Button(
                         onClick = onClose,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -458,6 +461,7 @@ fun PulseDiagnosticModal(
     ) {
         Box(
             modifier = Modifier
+                .widthIn(max = 620.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
@@ -678,7 +682,7 @@ fun PulseDiagnosticModal(
                     }
 
                     PulseSampleCard(title = "До (Прямой канал)", sample = pulse.baseline, emptyText = "Запустите замер эталона")
-                    PulseSampleCard(title = "После (Активный маршрут)", sample = pulse.active, emptyText = "Подключите узел и запустите замер")
+                    PulseSampleCard(title = "После (Активный маршрут)", sample = pulse.active, emptyText = "Подключите сервер и запустите замер")
                 }
             }
         }
