@@ -207,7 +207,7 @@ fun FrostedCard(
                     backdrop.blurEnabled &&
                     backdrop.blurredLayer.size.width > 0 &&
                     backdrop.blurredLayer.size.height > 0
-                if (canBlur && backdrop != null) {
+                if (canBlur) {
                     @Suppress("UNUSED_VARIABLE")
                     val clock = backdrop.animClock
                     @Suppress("UNUSED_VARIABLE")
@@ -480,7 +480,7 @@ fun FrostedBottomBar(
                     backdrop.blurEnabled &&
                     backdrop.blurredLayer.size.width > 0 &&
                     backdrop.blurredLayer.size.height > 0
-                if (canBlur && backdrop != null) {
+                if (canBlur) {
                     @Suppress("UNUSED_VARIABLE")
                     val clock = backdrop.animClock
                     @Suppress("UNUSED_VARIABLE")

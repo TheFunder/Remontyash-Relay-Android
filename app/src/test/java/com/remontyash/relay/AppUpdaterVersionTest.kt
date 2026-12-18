@@ -44,4 +44,13 @@ class AppUpdaterVersionTest {
             )
         )
     }
+
+    @Test
+    fun parsesSha256DigestsCleanly() {
+        val valid = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        org.junit.Assert.assertEquals(valid, AppUpdater.parseSha256Digest("sha256:${valid.uppercase()}"))
+        org.junit.Assert.assertNull(AppUpdater.parseSha256Digest(""))
+        org.junit.Assert.assertNull(AppUpdater.parseSha256Digest("md5:$valid"))
+        org.junit.Assert.assertNull(AppUpdater.parseSha256Digest("sha256:short"))
+    }
 }

@@ -79,6 +79,7 @@ class AstatHaptics(
     private fun isAllowed(): Boolean {
         if (!enabled || !hasHardware) return false
         return runCatching {
+            @Suppress("DEPRECATION")
             Settings.System.getInt(appContext.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
         }.getOrDefault(true)
     }

@@ -18,9 +18,15 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-data class UpdateInfo(val version: String, val url: String, val size: Long)
+data class UpdateInfo(
+    val version: String,
+    val url: String,
+    val size: Long,
+    val sha256: String? = null,
+)
 
 sealed class UpdateState {
     data object Idle : UpdateState()
@@ -72,6 +78,26 @@ object AppUpdater {
 
     internal fun isAllowedReleaseAssetUrl(url: String): Boolean =
         !url.contains("..") && ALLOWED_RELEASE_PREFIXES.any { url.startsWith(it) }
+
+    internal fun parseSha256Digest(raw: String?): String? {
+        val value = raw?.trim()?.lowercase() ?: return null
+        if (!value.startsWith("sha256:")) return null
+        val hex = value.removePrefix("sha256:")
+        return if (hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' }) hex else null
+    }
+
+    internal fun sha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(128 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
 
     private val client by lazy {
         OkHttpClient.Builder()
@@ -164,6 +190,7 @@ object AppUpdater {
                         version = tag.removePrefix("v"),
                         url = downloadUrl,
                         size = a.optLong("size", -1L),
+                        sha256 = parseSha256Digest(a.optString("digest", "")),
                     )
                 }
             }
@@ -186,7 +213,11 @@ object AppUpdater {
         var renamed = false
         try {
             file.parentFile?.mkdirs()
-            val cachedOk = file.isFile && info.size > 0 && file.length() == info.size
+            val expectedSha = info.sha256
+            val cachedOk = file.isFile &&
+                info.size > 0 &&
+                file.length() == info.size &&
+                (expectedSha == null || sha256Hex(file) == expectedSha)
             if (!cachedOk) {
                 _state.value = UpdateState.Downloading(info.version, 0f)
                 val req = Request.Builder().url(info.url)
@@ -194,6 +225,7 @@ object AppUpdater {
                     .build()
                 var expectedTotal = info.size
                 var done = 0L
+                val md = MessageDigest.getInstance("SHA-256")
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val body = resp.body ?: error("Пустой ответ сервера")
@@ -207,6 +239,7 @@ object AppUpdater {
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
+                                md.update(buf, 0, n)
                                 done += n
                                 if (total > 0) {
                                     val pct = (done * 100 / total).toInt()
@@ -221,6 +254,12 @@ object AppUpdater {
                 }
                 if (expectedTotal > 0 && done != expectedTotal) {
                     error("Файл загружен не полностью")
+                }
+                if (expectedSha != null) {
+                    val actualSha = md.digest().joinToString("") { "%02x".format(it) }
+                    if (actualSha != expectedSha) {
+                        error("Контрольная сумма APK не совпадает")
+                    }
                 }
                 if (file.exists()) file.delete()
                 if (!part.renameTo(file)) error("Не удалось сохранить обновление")
