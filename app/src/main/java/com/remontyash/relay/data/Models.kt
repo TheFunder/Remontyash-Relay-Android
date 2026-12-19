@@ -16,9 +16,9 @@ enum class Protocol(val badge: String) {
 }
 
 enum class RoutingMode(val label: String, val subtitle: String) {
-    ALL_EXCEPT_RU("Умный обход (Без РФ)", "Прямой маршрут для банков и сервисов РФ"),
-    GLOBAL("Глобальный (Весь трафик)", "Весь трафик устройства через Relay"),
-    ONLY_RU("Только РФ", "Туннелировать только российские сайты и IP"),
+    ALL_EXCEPT_RU("Умный (без РФ)", "Сайты и банки РФ идут напрямую, остальное — через VPN"),
+    GLOBAL("Весь трафик", "Все подключения устройства направляются через VPN"),
+    ONLY_RU("Только РФ", "Через VPN идут только российские сайты и адреса"),
 }
 
 enum class TunStackMode(val id: String, val label: String) {

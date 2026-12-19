@@ -362,10 +362,10 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text.uppercase(),
         fontFamily = MonoFamily,
-        fontSize = 10.sp,
+        fontSize = 10.5.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.sp,
-        color = colors.textMuted,
+        color = colors.text2.copy(alpha = 0.9f),
         modifier = modifier,
     )
 }

@@ -294,7 +294,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             _updatingSubs.value = true
             try {
                 val result = withContext(Dispatchers.IO) {
-                    SubscriptionParser.fetchSubscription(sub.url, sub.name)
+                    SubscriptionParser.fetchSubscription(sub.url, sub.name, getApplication())
                 }
                 result.onSuccess { res ->
                     val updatedSub = sub.copy(
@@ -355,7 +355,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 for (sub in subs) {
                     val res = withContext(Dispatchers.IO) {
-                        SubscriptionParser.fetchSubscription(sub.url, sub.name)
+                        SubscriptionParser.fetchSubscription(sub.url, sub.name, getApplication())
                     }
                     res.onSuccess { fetched ->
                         val updatedSub = sub.copy(

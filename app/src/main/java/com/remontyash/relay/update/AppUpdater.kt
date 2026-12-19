@@ -70,6 +70,9 @@ object AppUpdater {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
 
+    private val _lastStatus = MutableStateFlow("Проверка при запуске включена")
+    val lastStatus: StateFlow<String> = _lastStatus
+
     @Volatile
     private var busy = false
 
@@ -116,19 +119,36 @@ object AppUpdater {
     }
 
     fun checkOnLaunch(context: Context) {
+        checkInternal(context, showUpToDate = false)
+    }
+
+    fun checkManually(context: Context) {
+        checkInternal(context, showUpToDate = true)
+    }
+
+    private fun checkInternal(context: Context, showUpToDate: Boolean) {
         if (busy) return
         busy = true
         val app = context.applicationContext
         scope.launch {
             try {
                 _state.value = UpdateState.Checking
+                _lastStatus.value = "Проверка обновлений..."
                 val info = fetchLatest()
-                if (info == null || !isNewerVersion(info.version, BuildConfig.VERSION_NAME)) {
+                if (info == null) {
+                    _lastStatus.value = if (showUpToDate) "Не удалось проверить обновления" else "Проверка при запуске включена"
                     _state.value = UpdateState.Idle
                     return@launch
                 }
+                if (!isNewerVersion(info.version, BuildConfig.VERSION_NAME)) {
+                    _lastStatus.value = "Установлена актуальная версия"
+                    _state.value = UpdateState.Idle
+                    return@launch
+                }
+                _lastStatus.value = "Найдена версия v${info.version}"
                 downloadAndInstall(app, info)
             } catch (_: Exception) {
+                _lastStatus.value = if (showUpToDate) "Ошибка при проверке обновлений" else "Проверка при запуске включена"
                 _state.value = UpdateState.Idle
             } finally {
                 busy = false

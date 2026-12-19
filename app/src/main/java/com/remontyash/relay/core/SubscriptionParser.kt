@@ -1,5 +1,8 @@
 package com.remontyash.relay.core
 
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.ObfsParams
 import com.remontyash.relay.data.Protocol
@@ -20,10 +23,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Base64
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 data class SubscriptionFetchResult(
@@ -62,7 +67,52 @@ object SubscriptionParser {
             .build()
     }
 
-    fun fetchSubscription(url: String, fallbackGroup: String): Result<SubscriptionFetchResult> {
+    private data class DeviceIdentity(
+        val hwid: String,
+        val os: String,
+        val verOs: String,
+        val model: String,
+        val locale: String,
+    )
+
+    private fun resolveDeviceIdentity(context: Context?): DeviceIdentity {
+        val rawId = runCatching {
+            if (context == null) null
+            else Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it != "9774d56d682e549c" }
+            ?: runCatching {
+                val prefs = context?.getSharedPreferences("astat_device", Context.MODE_PRIVATE)
+                val existing = prefs?.getString("hwid_seed", null)
+                if (!existing.isNullOrBlank()) existing
+                else {
+                    val created = UUID.randomUUID().toString()
+                    prefs?.edit()?.putString("hwid_seed", created)?.apply()
+                    created
+                }
+            }.getOrNull()
+            ?: "unknown-android"
+
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("astat-android:$rawId".toByteArray(StandardCharsets.UTF_8))
+        val hwid = digest.take(16).joinToString("") { "%02x".format(it) } // 32 hex chars
+
+        val verOs = Build.VERSION.RELEASE?.trim().orEmpty().ifEmpty { Build.VERSION.SDK_INT.toString() }
+        val model = Build.MODEL?.trim().orEmpty().ifEmpty { "Android" }.take(64)
+        val locale = Locale.getDefault().language.lowercase(Locale.ROOT).ifEmpty { "ru" }
+        return DeviceIdentity(
+            hwid = hwid,
+            os = "Android",
+            verOs = verOs,
+            model = model,
+            locale = locale,
+        )
+    }
+
+    fun fetchSubscription(
+        url: String,
+        fallbackGroup: String,
+        context: Context? = null,
+    ): Result<SubscriptionFetchResult> {
         val cleanUrl = url.trim()
         if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
             !cleanUrl.startsWith("https://", ignoreCase = true)
@@ -70,8 +120,10 @@ object SubscriptionParser {
             return Result.failure(IllegalArgumentException("Ссылка подписки должна начинаться с http:// или https://"))
         }
 
+        val device = resolveDeviceIdentity(context)
+        val nativeAstatUa = "ASTAT/${AppBrand.RELEASE_VERSION}/Android (mihomo/1.19.26)"
         val attempts = listOf(
-            "Mikan/1.0" to true,
+            nativeAstatUa to true,
             AppBrand.userAgent(AppBrand.RELEASE_VERSION) to false,
         )
 
@@ -81,12 +133,16 @@ object SubscriptionParser {
                 val builder = Request.Builder()
                     .url(cleanUrl)
                     .header("User-Agent", ua)
+                    .header("x-hwid", device.hwid)
+                    .header("x-device-os", device.os)
+                    .header("x-ver-os", device.verOs)
+                    .header("x-device-model", device.model)
+                    .header("x-device-locale", device.locale)
                     .get()
                 if (sendMikanHeaders) {
                     builder
                         .header("X-Mikan-App", "kabosu/0.2.1-beta.1")
                         .header("X-Mikan-Features", "groups, conn")
-                        .header("x-device-os", "android")
                         .header("x-app-version", AppBrand.RELEASE_VERSION)
                 }
                 httpClient.newCall(builder.build()).execute().use { resp ->

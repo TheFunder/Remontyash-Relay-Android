@@ -31,9 +31,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,9 +62,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,6 +103,8 @@ import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.ui.theme.glassPaletteFor
 import com.remontyash.relay.ui.theme.tuneBackdropPalette
+import com.remontyash.relay.update.AppUpdater
+import com.remontyash.relay.update.UpdateState
 import com.remontyash.relay.vpn.RelayVpnService
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
@@ -128,11 +140,14 @@ fun SettingsScreen(
     val colors = LocalRelayColors.current
     val widthClass = LocalAstatWidthClass.current
     val haptics = LocalAstatHaptics.current
+    val context = LocalContext.current
     val view = LocalView.current
     val s = stored.settings
     var section by remember { mutableIntStateOf(0) } // 0=UI, 1=Network, 2=Core/Geo
     var showLogsModal by remember { mutableStateOf(false) }
     val logs by logsFlow.collectAsStateWithLifecycle()
+    val updateState by AppUpdater.state.collectAsStateWithLifecycle()
+    val updateStatusLabel by AppUpdater.lastStatus.collectAsStateWithLifecycle()
     val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 96.dp else 24.dp
 
     Box(
@@ -354,150 +369,293 @@ fun SettingsScreen(
                     }
 
                     1 -> {
-                        FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
-                            SectionLabel("Маршрутизация и туннель")
-                            Spacer(Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                                SectionLabel("Режим маршрутизации")
+                                Spacer(Modifier.height(10.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    RoutingMode.entries.forEach { mode ->
+                                        val selected = s.routingMode == mode
+                                        val modeIcon = when (mode) {
+                                            RoutingMode.ALL_EXCEPT_RU -> Icons.Default.AltRoute
+                                            RoutingMode.GLOBAL -> Icons.Default.Public
+                                            RoutingMode.ONLY_RU -> Icons.Default.Shield
+                                        }
+                                        val borderColor by animateColorAsState(
+                                            targetValue = if (selected) colors.accent.copy(alpha = 0.72f) else colors.glassBorder,
+                                            animationSpec = AstatMotion.effectsFast(),
+                                            label = "route_border_${mode.name}",
+                                        )
+                                        val bgColor by animateColorAsState(
+                                            targetValue = if (selected) colors.accent.copy(alpha = 0.12f) else colors.control.copy(alpha = 0.65f),
+                                            animationSpec = AstatMotion.effectsFast(),
+                                            label = "route_bg_${mode.name}",
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(bgColor)
+                                                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                                                .bounceClickable {
+                                                    if (!selected) {
+                                                        haptics.tap(view)
+                                                        onSetRoutingMode(mode)
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        if (selected) colors.accent.copy(alpha = 0.2f) else colors.item,
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = modeIcon,
+                                                    contentDescription = null,
+                                                    tint = if (selected) colors.accent else colors.text2,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = mode.label,
+                                                    fontFamily = GolosFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.5.sp,
+                                                    color = colors.text1,
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = mode.subtitle,
+                                                    fontFamily = GolosFamily,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 15.sp,
+                                                    color = colors.text2,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (selected) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                                                contentDescription = null,
+                                                tint = if (selected) colors.accent else colors.textMuted,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
-                            SectionLabel("Режим маршрутизации")
-                            Spacer(Modifier.height(6.dp))
-                            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                FrostedPillSwitch(
-                                    options = RoutingMode.entries.map { it to it.label },
-                                    selected = s.routingMode,
-                                    onSelect = onSetRoutingMode,
+                            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                                SectionLabel("Туннель и стек")
+                                Spacer(Modifier.height(10.dp))
+
+                                SettingRow("Стек TUN") {
+                                    FrostedPillSwitch(
+                                        options = TunStackMode.entries.map { it to it.label },
+                                        selected = s.tunStack,
+                                        onSelect = onSetTunStack,
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                SettingToggleRow(
+                                    title = "Обход локальных сетей (LAN)",
+                                    subtitle = "Роутер, принтеры и устройства в домашней сети напрямую",
+                                    checked = s.bypassLan,
+                                    onCheckedChange = onSetBypassLan,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                SettingToggleRow(
+                                    title = "Поддержка IPv6 в TUN",
+                                    subtitle = "Перенаправление IPv6-трафика через туннель",
+                                    checked = s.ipv6Enabled,
+                                    onCheckedChange = onSetIpv6,
                                 )
                             }
-                            Spacer(Modifier.height(12.dp))
 
-                            SettingRow("Стек TUN") {
-                                FrostedPillSwitch(
-                                    options = TunStackMode.entries.map { it to it.label },
-                                    selected = s.tunStack,
-                                    onSelect = onSetTunStack,
-                                )
-                            }
-                            Spacer(Modifier.height(10.dp))
+                            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                                SectionLabel("Автоматизация и приложения")
+                                Spacer(Modifier.height(10.dp))
 
-                            SettingToggleRow(
-                                title = "Автоподключение при запуске",
-                                checked = s.autoConnectOnLaunch,
-                                onCheckedChange = onSetAutoConnect,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            SettingToggleRow(
-                                title = "Автопинг и Failover",
-                                subtitle = "Переключение сервера при 3 сбоях подряд",
-                                checked = s.autoPingFailover,
-                                onCheckedChange = onSetAutoFailover,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            SettingToggleRow(
-                                title = "Обход локальных сетей (LAN)",
-                                checked = s.bypassLan,
-                                onCheckedChange = onSetBypassLan,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            SettingToggleRow(
-                                title = "Поддержка IPv6 в TUN",
-                                checked = s.ipv6Enabled,
-                                onCheckedChange = onSetIpv6,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    haptics.tap(view)
-                                    onOpenSplitTunneling()
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = "Split-Tunneling (${s.splitTunnelMode.label})",
-                                    fontFamily = GolosFamily,
-                                    fontWeight = FontWeight.SemiBold,
+                                SettingToggleRow(
+                                    title = "Автоподключение при запуске",
+                                    subtitle = "Подключаться к последнему серверу при открытии приложения",
+                                    checked = s.autoConnectOnLaunch,
+                                    onCheckedChange = onSetAutoConnect,
                                 )
+                                Spacer(Modifier.height(8.dp))
+                                SettingToggleRow(
+                                    title = "Автопинг и Failover",
+                                    subtitle = "Переключение сервера при 3 сбоях подряд",
+                                    checked = s.autoPingFailover,
+                                    onCheckedChange = onSetAutoFailover,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                FrostedNested(
+                                    radius = 14.dp,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+                                    onClick = {
+                                        haptics.tap(view)
+                                        onOpenSplitTunneling()
+                                    },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colors.item),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Apps,
+                                                contentDescription = null,
+                                                tint = colors.accent,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Split-Tunneling",
+                                                fontFamily = GolosFamily,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 13.sp,
+                                                color = colors.text1,
+                                            )
+                                            Text(
+                                                text = s.splitTunnelMode.label,
+                                                fontFamily = GolosFamily,
+                                                fontSize = 11.5.sp,
+                                                color = colors.text2,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = colors.text2,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
                     else -> {
-                        FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
-                            SectionLabel("Ядро Citrus и Geo-базы")
-                            Spacer(Modifier.height(10.dp))
+                        val isCheckingUpdate = updateState is UpdateState.Checking ||
+                            updateState is UpdateState.Downloading ||
+                            updateState is UpdateState.Installing
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                                SectionLabel("Ядро Citrus и Geo-базы")
+                                Spacer(Modifier.height(10.dp))
 
-                            FrostedNested(radius = 14.dp, contentPadding = PaddingValues(12.dp)) {
-                                InfoLine("Версия ${AppBrand.NAME}", "v${BuildConfig.VERSION_NAME}")
-                                Spacer(Modifier.height(6.dp))
-                                InfoLine("Сборка ядра", coreVersion.ifBlank { "Citrus" })
-                                Spacer(Modifier.height(6.dp))
-                                InfoLine(
-                                    "GeoIP.dat",
-                                    if (geoStatus.geoIpExists) Formatters.formatBytes(geoStatus.geoIpSizeBytes) else "Отсутствует",
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                InfoLine(
-                                    "GeoSite.dat",
-                                    if (geoStatus.geoSiteExists) Formatters.formatBytes(geoStatus.geoSiteSizeBytes) else "Отсутствует",
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                InfoLine("Статус Geo-баз", geoStatus.lastUpdatedLabel)
-                            }
+                                FrostedNested(radius = 14.dp, contentPadding = PaddingValues(12.dp)) {
+                                    InfoLine("Сборка ядра", coreVersion.ifBlank { "Citrus" })
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine(
+                                        "GeoIP.dat",
+                                        if (geoStatus.geoIpExists) Formatters.formatBytes(geoStatus.geoIpSizeBytes) else "Отсутствует",
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine(
+                                        "GeoSite.dat",
+                                        if (geoStatus.geoSiteExists) Formatters.formatBytes(geoStatus.geoSiteSizeBytes) else "Отсутствует",
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine("Статус Geo-баз", geoStatus.lastUpdatedLabel)
+                                }
 
-                            Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(12.dp))
 
-                            Button(
-                                onClick = {
-                                    haptics.tap(view)
-                                    onUpdateGeo()
-                                },
-                                enabled = !updatingGeo,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                if (updatingGeo) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
+                                Button(
+                                    onClick = {
+                                        haptics.tap(view)
+                                        onUpdateGeo()
+                                    },
+                                    enabled = !updatingGeo,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    if (updatingGeo) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Загрузка GeoIP & GeoSite...", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Обновить Geo-базы (РФ/RU)", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+
+                                Button(
+                                    onClick = {
+                                        haptics.tap(view)
+                                        showLogsModal = true
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Загрузка GeoIP & GeoSite...", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
-                                } else {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Обновить Geo-базы (РФ/RU)", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Открыть логи ядра (${logs.size})",
+                                        fontFamily = GolosFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
                                 }
                             }
 
-                            Spacer(Modifier.height(8.dp))
+                            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                                SectionLabel("О приложении и обновления")
+                                Spacer(Modifier.height(10.dp))
 
-                            Button(
-                                onClick = {
-                                    haptics.tap(view)
-                                    onOpenPulse()
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Диагностика канала ASTAT Pulse", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
-                            }
+                                FrostedNested(radius = 14.dp, contentPadding = PaddingValues(12.dp)) {
+                                    InfoLine("Версия ${AppBrand.NAME}", "v${BuildConfig.VERSION_NAME}")
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine("Источник", "GitHub Releases")
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine("Репозиторий", AppBrand.GITHUB_REPO)
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine("Статус", updateStatusLabel)
+                                }
 
-                            Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(12.dp))
 
-                            Button(
-                                onClick = {
-                                    haptics.tap(view)
-                                    showLogsModal = true
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = "Открыть логи ядра (${logs.size})",
-                                    fontFamily = GolosFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                )
+                                Button(
+                                    onClick = {
+                                        haptics.tap(view)
+                                        AppUpdater.checkManually(context)
+                                    },
+                                    enabled = !isCheckingUpdate,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    if (isCheckingUpdate) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.text1)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Проверка обновлений...", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold)
+                                    } else {
+                                        Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Проверить обновления", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -626,18 +784,25 @@ private fun InfoLine(label: String, value: String) {
     val colors = LocalRelayColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(label, fontFamily = GolosFamily, fontSize = 12.5.sp, color = colors.text2)
+        Text(
+            text = label,
+            fontFamily = GolosFamily,
+            fontSize = 12.5.sp,
+            color = colors.text2,
+            modifier = Modifier.weight(0.44f),
+        )
         Text(
             text = value,
             fontFamily = MonoFamily,
             fontSize = 11.5.sp,
+            lineHeight = 15.sp,
             color = colors.text1,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
             style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.weight(0.56f),
         )
     }
 }
