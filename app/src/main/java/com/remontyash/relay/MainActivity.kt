@@ -78,7 +78,7 @@ import com.remontyash.relay.ui.components.NavBarItem
 import com.remontyash.relay.ui.components.OnboardingModal
 import com.remontyash.relay.ui.components.PulseDiagnosticModal
 import com.remontyash.relay.ui.components.WhatsNewModal
-import com.remontyash.relay.ui.components.isVersionBefore330
+import com.remontyash.relay.ui.components.isVersionBefore
 import com.remontyash.relay.ui.components.rememberGlassBackdropState
 import com.remontyash.relay.ui.components.widthClassFor
 import com.remontyash.relay.ui.haptics.LocalAstatHaptics
@@ -118,6 +118,8 @@ class MainActivity : ComponentActivity() {
             val pendingVpnPerm by viewModel.pendingVpnPermission.collectAsStateWithLifecycle()
             val stateLoaded by viewModel.stateLoaded.collectAsStateWithLifecycle()
             val pulseState by viewModel.pulseState.collectAsStateWithLifecycle()
+            val settingsChanged by viewModel.settingsChangedWhileConnected.collectAsStateWithLifecycle()
+            val nodeIdToProxyName by viewModel.nodeIdToProxyName.collectAsStateWithLifecycle()
 
             val vpnPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult()
@@ -182,9 +184,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val haptics = LocalAstatHaptics.current
                     var currentTab by rememberSaveable { mutableStateOf("home") }
-                    var trafficInitialSubTab by remember { mutableIntStateOf(0) }
-                    var showMinigames by remember { mutableStateOf(false) }
-                    var showPulse by remember { mutableStateOf(false) }
+                    var trafficInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
+                    var showMinigames by rememberSaveable { mutableStateOf(false) }
+                    var showPulse by rememberSaveable { mutableStateOf(false) }
                     var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
                     var whatsNewDismissed by rememberSaveable { mutableStateOf(false) }
                     var powerButtonCenter by remember { mutableStateOf(Offset.Zero) }
@@ -277,8 +279,11 @@ class MainActivity : ComponentActivity() {
                                                 stored = stored,
                                                 runtimeFlow = viewModel.runtimeState,
                                                 testingDelays = testingDelays,
+                                                settingsChangedWhileConnected = settingsChanged,
+                                                nodeIdToProxyName = nodeIdToProxyName,
                                                 onConnectToggle = { viewModel.connectOrDisconnect() },
                                                 onRestartCore = { viewModel.restartConnection() },
+                                                onReconnect = { viewModel.reconnectCurrent() },
                                                 onToggleSmartRu = { on ->
                                                     viewModel.setRoutingMode(if (on) RoutingMode.ALL_EXCEPT_RU else RoutingMode.GLOBAL)
                                                 },
@@ -304,6 +309,8 @@ class MainActivity : ComponentActivity() {
                                                 runtimeFlow = viewModel.runtimeState,
                                                 updatingSubs = updatingSubs,
                                                 testingDelays = testingDelays,
+                                                compactList = stored.settings.compactServerList,
+                                                nodeIdToProxyName = nodeIdToProxyName,
                                                 onSelectServer = { viewModel.selectServer(it) },
                                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                                                 onDeleteServer = { viewModel.deleteServer(it) },
@@ -313,6 +320,8 @@ class MainActivity : ComponentActivity() {
                                                 onRefreshAllSubs = { viewModel.refreshAllSubscriptions() },
                                                 onDeleteSub = { viewModel.deleteSubscription(it) },
                                                 onTestAllDelays = { viewModel.testAllDelays() },
+                                                onToggleCompactList = { viewModel.setCompactServerList(it) },
+                                                onConnectFastest = { viewModel.connectToFastest() },
                                             )
                                             "traffic" -> TrafficScreen(
                                                 stored = stored,
@@ -337,18 +346,28 @@ class MainActivity : ComponentActivity() {
                                                 onResetBackdropTuning = { viewModel.resetBackdropTuning() },
                                                 onSetHapticsEnabled = { viewModel.setHapticsEnabled(it) },
                                                 onSetGraphicsQuality = { viewModel.setGraphicsQuality(it) },
+                                                onSetCompactServerList = { viewModel.setCompactServerList(it) },
                                                 onSetAutoConnect = { viewModel.setAutoConnect(it) },
                                                 onSetAutoFailover = { viewModel.setAutoPingFailover(it) },
                                                 onSetRoutingMode = { viewModel.setRoutingMode(it) },
                                                 onSetTunStack = { viewModel.setTunStack(it) },
                                                 onSetIpv6 = { viewModel.setIpv6Enabled(it) },
                                                 onSetBypassLan = { viewModel.setBypassLan(it) },
+                                                onSetSendDeviceIdentity = { viewModel.setSendDeviceIdentity(it) },
+                                                onSetRejectInsecureTls = { viewModel.setRejectInsecureTls(it) },
+                                                onSetAdblockEnabled = { viewModel.setAdblockEnabled(it) },
+                                                onSetDnsPreset = { viewModel.setDnsPreset(it) },
+                                                onSetCustomDnsUrl = { viewModel.setCustomDnsUrl(it) },
+                                                onSetFakeIpEnabled = { viewModel.setFakeIpEnabled(it) },
+                                                onSetClientFingerprint = { viewModel.setClientFingerprint(it) },
+                                                onSetAutoFastestEnabled = { viewModel.setAutoFastestEnabled(it) },
+                                                onAddCustomRule = { viewModel.addCustomRule(it) },
+                                                onRemoveCustomRule = { viewModel.removeCustomRule(it) },
                                                 onUpdateGeo = { viewModel.updateGeoDatabases() },
                                                 onOpenSplitTunneling = {
                                                     trafficInitialSubTab = 1
                                                     currentTab = "traffic"
                                                 },
-                                                onOpenPulse = { showPulse = true },
                                             )
                                         }
                                     }
@@ -436,7 +455,7 @@ class MainActivity : ComponentActivity() {
 
                     val showOnboarding = stateLoaded && stored.settings.lastSeenVersion == null && !onboardingDismissed
                     val showWhatsNew = stateLoaded && !showOnboarding &&
-                        isVersionBefore330(stored.settings.lastSeenVersion) &&
+                        isVersionBefore(stored.settings.lastSeenVersion, BuildConfig.VERSION_NAME) &&
                         !whatsNewDismissed
 
                     if (showOnboarding) {

@@ -16,9 +16,9 @@ enum class Protocol(val badge: String) {
 }
 
 enum class RoutingMode(val label: String, val subtitle: String) {
-    ALL_EXCEPT_RU("Умный (без РФ)", "Сайты и банки РФ идут напрямую, остальное — через VPN"),
-    GLOBAL("Весь трафик", "Все подключения устройства направляются через VPN"),
-    ONLY_RU("Только РФ", "Через VPN идут только российские сайты и адреса"),
+    ALL_EXCEPT_RU("Умный (без РФ)", "Сайты и банки РФ идут напрямую, остальное — через ASTAT"),
+    GLOBAL("Весь трафик", "Все подключения устройства направляются через туннель"),
+    ONLY_RU("Только РФ", "Через ASTAT идут только российские сайты и адреса"),
 }
 
 enum class TunStackMode(val id: String, val label: String) {
@@ -106,6 +106,7 @@ data class ServerNode(
     val extraParamsJson: String? = null,
     val delayMs: Int? = null,
     val rawUri: String? = null,
+    val insecure: Boolean = false,
 )
 
 @Serializable
@@ -148,6 +149,16 @@ data class AppSettings(
     val favoriteServerIds: List<String> = emptyList(),
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.DISABLED,
     val splitTunnelPackages: List<String> = emptyList(),
+    val sendDeviceIdentity: Boolean = true,
+    val rejectInsecureTls: Boolean = false,
+    val dnsPreset: String = "yandex_doh",
+    val customDnsUrl: String = "",
+    val fakeIpEnabled: Boolean = true,
+    val clientFingerprint: String = "",
+    val autoFastestEnabled: Boolean = false,
+    val adblockEnabled: Boolean = false,
+    val customRules: List<String> = emptyList(),
+    val compactServerList: Boolean = false,
 )
 
 @Serializable

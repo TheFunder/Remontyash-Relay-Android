@@ -1,8 +1,6 @@
 package com.remontyash.relay.ui.components
 
 import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,13 +41,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.core.PulseSample
 import com.remontyash.relay.core.PulseStage
@@ -68,19 +70,32 @@ import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.ui.theme.glassPaletteFor
+import kotlinx.coroutines.launch
 import java.util.Locale
 
-fun isVersionBefore330(version: String?): Boolean {
-    if (version == null) return false
-    val parts = version.trim()
-        .removePrefix("v")
-        .removePrefix("V")
-        .substringBefore('-')
-        .split('.')
-        .map { it.toIntOrNull() ?: 0 }
-    val maj = parts.getOrElse(0) { 0 }
-    val min = parts.getOrElse(1) { 0 }
-    return maj < 3 || (maj == 3 && min < 3)
+fun isVersionBefore(version: String?, targetVersion: String = BuildConfig.VERSION_NAME): Boolean {
+    if (version.isNullOrBlank()) return false
+    fun parseParts(raw: String): Triple<Int, Int, Int> {
+        val parts = raw.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .substringBefore('-')
+            .substringBefore('+')
+            .split('.')
+            .map { it.toIntOrNull() ?: 0 }
+        return Triple(
+            parts.getOrElse(0) { 0 },
+            parts.getOrElse(1) { 0 },
+            parts.getOrElse(2) { 0 },
+        )
+    }
+    val (aMaj, aMin, aPatch) = parseParts(version)
+    val (bMaj, bMin, bPatch) = parseParts(targetVersion)
+    return when {
+        aMaj != bMaj -> aMaj < bMaj
+        aMin != bMin -> aMin < bMin
+        else -> aPatch < bPatch
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -94,7 +109,8 @@ fun OnboardingModal(
     onLaunchPulse: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
-    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var step by remember { mutableIntStateOf(1) }
     var rawInput by remember { mutableStateOf("") }
     var clipboardHint by remember { mutableStateOf<String?>(null) }
@@ -107,14 +123,21 @@ fun OnboardingModal(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
                 radius = 24.dp,
                 isModal = true,
                 contentPadding = PaddingValues(18.dp),
+                modifier = Modifier.heightIn(max = 640.dp),
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -270,13 +293,21 @@ fun OnboardingModal(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-                                    if (clip.isBlank()) {
-                                        clipboardHint = "Буфер обмена пуст"
-                                    } else {
-                                        rawInput = clip
-                                        clipboardHint = "Подхвачено из буфера"
+                                    scope.launch {
+                                        val clip = clipboard.getClipEntry()
+                                            ?.clipData
+                                            ?.takeIf { it.itemCount > 0 }
+                                            ?.getItemAt(0)
+                                            ?.text
+                                            ?.toString()
+                                            ?.trim()
+                                            .orEmpty()
+                                        if (clip.isBlank()) {
+                                            clipboardHint = "Буфер обмена пуст"
+                                        } else {
+                                            rawInput = clip
+                                            clipboardHint = "Подхвачено из буфера"
+                                        }
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -349,6 +380,7 @@ fun OnboardingModal(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -360,12 +392,14 @@ fun WhatsNewModal(
     onLaunchPulse: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
+    val versionLabel = remember { BuildConfig.VERSION_NAME.substringBefore('-') }
     val items = remember {
         listOf(
-            "Обновлённая светлая тема без лишнего затемнения и спокойные, аккуратные границы стеклянных карточек.",
-            "12 палитр атмосферы фона и точная настройка выразительности, насыщенности и оттенка с плавным перетеканием тем.",
-            "Продуманный тактильный отклик, мягкие физические анимации и деликатный световой эффект при подключении.",
-            "Гармонизированный экран «Серверы», дружелюбные карточки ошибок и адаптация под планшеты.",
+            "Приватность и защита TLS: передача идентификатора устройства только по HTTPS с выключателем, строгая проверка сертификатов и предупреждения у ненадёжных серверов.",
+            "DNS и маршрутизация: пресеты DoH (Yandex, Cloudflare, Quad9, AdGuard и свой URL), режим Fake-IP / Redir-Host, uTLS Fingerprint, авто-выбор быстрого сервера, блокировка рекламы и свои правила.",
+            "Новый экран «Серверы»: сортировка по пингу, имени и протоколу, кнопка быстрого выбора самого быстрого сервера, компактный вид списка, сроки подписок и подтверждение удаления.",
+            "Обновлённый журнал событий с поиском, фильтрами INFO/WARN/ERROR и копированием очищенных логов, а также баннер переподключения при изменении сетевых настроек.",
+            "Повышена плавность: Snake перерисовывается через Canvas, оптимизирован фоновый пульс на лёгком профиле графики и улучшена прокрутка всех диалогов.",
         )
     }
 
@@ -377,56 +411,64 @@ fun WhatsNewModal(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
                 radius = 24.dp,
                 isModal = true,
                 contentPadding = PaddingValues(18.dp),
+                modifier = Modifier.heightIn(max = 640.dp),
             ) {
-                FrostedChip(text = "ЧТО НОВОГО · V${AppBrand.RELEASE_VERSION}", accented = true)
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "ASTAT ${AppBrand.RELEASE_VERSION}",
-                    fontFamily = UnboundedFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    color = colors.text1,
-                )
-                Spacer(Modifier.height(10.dp))
-                items.forEach { line ->
-                    FrostedNested(
-                        radius = 14.dp,
-                        contentPadding = PaddingValues(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(line, fontFamily = GolosFamily, fontSize = 12.5.sp, color = colors.text1)
-                    }
-                    Spacer(Modifier.height(7.dp))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            onClose()
-                            onLaunchPulse()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Открыть Pulse", fontFamily = GolosFamily, color = colors.accent, maxLines = 1)
+                    FrostedChip(text = "ЧТО НОВОГО · V$versionLabel", accented = true)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "ASTAT $versionLabel",
+                        fontFamily = UnboundedFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        color = colors.text1,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    items.forEach { line ->
+                        FrostedNested(
+                            radius = 14.dp,
+                            contentPadding = PaddingValues(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(line, fontFamily = GolosFamily, fontSize = 12.5.sp, color = colors.text1)
+                        }
+                        Spacer(Modifier.height(7.dp))
                     }
-                    Button(
-                        onClick = onClose,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                        modifier = Modifier.weight(1f),
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Готово", fontFamily = GolosFamily, fontWeight = FontWeight.Bold, maxLines = 1)
+                        OutlinedButton(
+                            onClick = {
+                                onClose()
+                                onLaunchPulse()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Открыть Pulse", fontFamily = GolosFamily, color = colors.accent, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onClose,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Готово", fontFamily = GolosFamily, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -449,7 +491,8 @@ fun PulseDiagnosticModal(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
-    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var copiedReport by remember { mutableStateOf(false) }
 
     val busy = pulse.stage == PulseStage.RUNNING_BASELINE ||
@@ -639,7 +682,8 @@ fun PulseDiagnosticModal(
                                     Text("• $finding", fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.textMuted)
                                 }
                             }
-                            if (v.hints.isNotEmpty()) {
+                            val hasCopyHint = v.hints.any { it.actionKind == "copy_report" }
+                            if (v.hints.isNotEmpty() || !hasCopyHint) {
                                 Spacer(Modifier.height(10.dp))
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -660,9 +704,12 @@ fun PulseDiagnosticModal(
                                                         }
                                                     }
                                                     "copy_report" -> {
-                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                        cm?.setPrimaryClip(ClipData.newPlainText("ASTAT Pulse Report", v.anonymizedReport))
-                                                        copiedReport = true
+                                                        scope.launch {
+                                                            clipboard.setClipEntry(
+                                                                ClipEntry(ClipData.newPlainText("ASTAT Pulse Report", v.anonymizedReport)),
+                                                            )
+                                                            copiedReport = true
+                                                        }
                                                     }
                                                 }
                                             },
@@ -673,6 +720,26 @@ fun PulseDiagnosticModal(
                                                 fontFamily = GolosFamily,
                                                 fontSize = 11.5.sp,
                                                 color = if (isCopy) colors.text1 else colors.accent,
+                                            )
+                                        }
+                                    }
+                                    if (!hasCopyHint && v.anonymizedReport.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipEntry(ClipData.newPlainText("ASTAT Pulse Report", v.anonymizedReport)),
+                                                    )
+                                                    copiedReport = true
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = if (copiedReport) "Скопировано" else "Копировать отчёт",
+                                                fontFamily = GolosFamily,
+                                                fontSize = 11.5.sp,
+                                                color = colors.text1,
                                             )
                                         }
                                     }

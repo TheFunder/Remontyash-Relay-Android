@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -315,6 +316,7 @@ fun FrostedToggle(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = LocalRelayColors.current
     val haptics = LocalAstatHaptics.current
@@ -329,15 +331,22 @@ fun FrostedToggle(
         animationSpec = AstatMotion.spatialFast(),
         label = "toggle_thumb",
     )
+    val visualAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.45f,
+        animationSpec = AstatMotion.effectsFast(),
+        label = "toggle_alpha",
+    )
 
     Box(
         modifier = modifier
             .size(width = 40.dp, height = 24.dp)
+            .graphicsLayer { alpha = visualAlpha }
             .clip(CircleShape)
             .background(trackColor)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
+                enabled = enabled,
                 onClick = {
                     val next = !checked
                     haptics.toggle(next, view)
@@ -600,6 +609,7 @@ fun <T> FrostedPillSwitch(
             )
             Box(
                 modifier = Modifier
+                    .widthIn(max = 220.dp)
                     .clip(innerShape)
                     .background(activeBg)
                     .border(0.75.dp, activeBorder, innerShape)

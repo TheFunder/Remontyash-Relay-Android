@@ -68,5 +68,63 @@ class CitrusConfigBuilderTest {
         assertFalse(built.yaml.contains("plugin"))
         assertFalse(built.yaml.contains("ca-str"))
         assertTrue(built.yaml.contains("\"geosite:category-ru\":"))
+        assertTrue(built.yaml.contains("https://common.dot.dns.yandex.net/dns-query"))
+    }
+
+    @Test
+    fun supportsV340SecurityDnsAutoFastestRulesAndEscaping() {
+        val node1 = SubscriptionParser.parseUri(
+            "vless://11111111-2222-3333-4444-555555555555@5.6.7.8:443?security=tls&sni=ex.com&allowInsecure=1#Node\u0007One",
+            "G",
+        )!!
+        val node2 = SubscriptionParser.parseUri(
+            "trojan://pw@9.9.9.9:443?sni=t.com#AUTO",
+            "G",
+        )!!
+        val built = CitrusConfigBuilder.buildConfig(
+            selected = node1,
+            allNodes = listOf(node1, node2),
+            routing = RoutingMode.ALL_EXCEPT_RU,
+            ipv6 = true,
+            bypassLan = true,
+            rejectInsecureTls = true,
+            dnsPreset = "cloudflare",
+            fakeIpEnabled = false,
+            clientFingerprint = "firefox",
+            autoFastestEnabled = true,
+            adblockEnabled = true,
+            customRules = listOf(
+                "DOMAIN-SUFFIX,example.com,DIRECT",
+                "IP-CIDR,198.51.100.0/24,PROXY,no-resolve",
+                "BAD_TYPE,evil.com,DROP",
+                "DOMAIN,bad\"quote.com,DIRECT",
+            ),
+        )
+        assertTrue(built.yaml.contains("unified-delay: true"))
+        assertTrue(built.yaml.contains("geodata-loader: \"memconservative\""))
+        assertTrue(built.yaml.contains("global-client-fingerprint: \"firefox\""))
+        assertTrue(built.yaml.contains("enhanced-mode: \"redir-host\""))
+        assertTrue(built.yaml.contains("https://1.1.1.1/dns-query"))
+        assertTrue(built.yaml.contains("GEOSITE,category-ads-all,REJECT"))
+        assertTrue(built.yaml.contains("DOMAIN-SUFFIX,example.com,DIRECT"))
+        assertTrue(built.yaml.contains("IP-CIDR,198.51.100.0/24,PROXY,no-resolve"))
+        assertFalse(built.yaml.contains("BAD_TYPE"))
+        assertFalse(built.yaml.contains("bad\"quote"))
+        assertTrue(built.yaml.contains("IP-CIDR6,fc00::/7,DIRECT,no-resolve"))
+        assertTrue(built.yaml.contains("IP-CIDR6,fe80::/10,DIRECT,no-resolve"))
+        assertTrue(built.yaml.contains("IP-CIDR6,::1/128,DIRECT,no-resolve"))
+        assertTrue(built.yaml.contains("\"name\":\"AUTO\""))
+        assertTrue(built.yaml.contains("\"type\":\"url-test\""))
+        assertTrue(built.nodeIdToProxyName[node2.id] == "AUTO #2")
+        assertTrue(built.yaml.contains("\\u0007"))
+        assertTrue(CitrusConfigBuilder.yamlScalar("A\u0007\u0085\u2028\u2029\nB") == "\"A\\u0007\\u0085\\u2028\\u2029\\nB\"")
+        assertFalse(built.yaml.contains("\"skip-cert-verify\":true"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsEmptySupportedProxyGroupWhenOnlyVmessPresent() {
+        val vmessNode = SubscriptionParser.parseUri("ss://aes-256-gcm:pw@1.1.1.1:8388#V", "G")!!
+            .copy(rawProxyConfigJson = """{"name":"V","type":"vmess","server":"1.1.1.1","port":443}""")
+        CitrusConfigBuilder.buildConfig(vmessNode, listOf(vmessNode), RoutingMode.GLOBAL)
     }
 }

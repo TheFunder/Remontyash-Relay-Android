@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -124,7 +126,7 @@ fun TrafficScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
-    var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
+    var subTab by rememberSaveable(initialSubTab) { mutableIntStateOf(initialSubTab) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -311,15 +313,17 @@ private fun SplitTunnelingSection(
     val columns = if (widthClass == AstatWidthClass.COMPACT) 1 else 2
     val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 108.dp else 24.dp
 
-    var appSearch by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
+    var appSearch by rememberSaveable { mutableStateOf("") }
+    var showSystem by rememberSaveable { mutableStateOf(false) }
+    var showSelectedOnly by rememberSaveable { mutableStateOf(false) }
 
     val selectedSplitSet = remember(stored.settings.splitTunnelPackages) {
         stored.settings.splitTunnelPackages.toSet()
     }
-    val filteredApps = remember(installedApps, appSearch, showSystem, selectedSplitSet) {
+    val filteredApps = remember(installedApps, appSearch, showSystem, showSelectedOnly, selectedSplitSet) {
         val q = appSearch.trim().lowercase()
         installedApps.filter { app ->
+            if (showSelectedOnly && app.packageName !in selectedSplitSet) return@filter false
             if (!showSystem && app.isSystem && app.packageName !in selectedSplitSet) return@filter false
             if (q.isEmpty()) true
             else app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q)
@@ -348,14 +352,28 @@ private fun SplitTunnelingSection(
                 Text(
                     text = when (stored.settings.splitTunnelMode) {
                         SplitTunnelMode.DISABLED -> "Весь трафик всех приложений проходит через ${AppBrand.NAME}."
-                        SplitTunnelMode.ALLOW_LIST -> "Только выбранные приложения используют Relay. Остальные идут напрямую."
-                        SplitTunnelMode.DISALLOW_LIST -> "Выбранные приложения (например, банки или игры) идут в обход Relay напрямую."
+                        SplitTunnelMode.ALLOW_LIST -> "Только выбранные приложения используют ${AppBrand.NAME}. Остальные идут напрямую."
+                        SplitTunnelMode.DISALLOW_LIST -> "Выбранные приложения (например, банки или игры) идут в обход ${AppBrand.NAME} напрямую."
                     },
                     fontFamily = GolosFamily,
                     fontSize = 12.sp,
                     color = colors.text2,
                 )
                 Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Только выбранные (${selectedSplitSet.size})",
+                        fontFamily = GolosFamily,
+                        fontSize = 13.sp,
+                        color = colors.text1,
+                    )
+                    FrostedToggle(checked = showSelectedOnly, onCheckedChange = { showSelectedOnly = it })
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -513,7 +531,13 @@ private fun SplitAppRow(
     onToggle: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
+    val rowAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.56f,
+        animationSpec = AstatMotion.effectsFast(),
+        label = "split_row_alpha",
+    )
     FrostedNested(
+        modifier = Modifier.graphicsLayer { alpha = rowAlpha },
         radius = 18.dp,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
         selected = checked && enabled,
@@ -550,6 +574,7 @@ private fun SplitAppRow(
             }
             FrostedToggle(
                 checked = checked,
+                enabled = enabled,
                 onCheckedChange = { if (enabled) onToggle() },
             )
         }

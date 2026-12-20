@@ -1,11 +1,16 @@
 package com.remontyash.relay.vpn
 
 import android.content.Context
+import com.remontyash.relay.BuildConfig
+import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.GeoDatabaseStatus
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -22,7 +27,16 @@ object GeoDatabaseManager {
 
     private const val PREFS_GEO = "remontyash_geo_meta"
     private const val KEY_UPDATED_AT = "updated_at_label"
+    private const val KEY_USER_DOWNLOADED = "user_downloaded"
     private const val MAX_GEO_BYTES = 200L * 1024L * 1024L
+    private const val MAX_SUM_BYTES = 8 * 1024
+    private const val MAX_REDIRECTS = 5
+
+    private val ALLOWED_HOSTS = setOf(
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    )
 
     @Volatile
     private var bundledReady = false
@@ -31,9 +45,25 @@ object GeoDatabaseManager {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .followRedirects(false)
             .followSslRedirects(false)
             .build()
+    }
+
+    internal fun isAllowedGeoUrl(url: String): Boolean {
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        if (parsed.scheme != "https") return false
+        return parsed.host.lowercase(Locale.ROOT) in ALLOWED_HOSTS && !url.contains("..")
+    }
+
+    internal fun parseSha256SumText(raw: String): String? {
+        val token = raw.trim().lineSequence().firstOrNull()
+            ?.trim()
+            ?.split(Regex("\\s+"))
+            ?.firstOrNull()
+            ?.lowercase(Locale.ROOT)
+            ?: return null
+        return if (token.length == 64 && token.all { it in '0'..'9' || it in 'a'..'f' }) token else null
     }
 
     fun clashDir(context: Context): File =
@@ -53,9 +83,11 @@ object GeoDatabaseManager {
             val appUpdatedMs = runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
             }.getOrDefault(0L)
+            val userDownloaded = context.getSharedPreferences(PREFS_GEO, Context.MODE_PRIVATE)
+                .getBoolean(KEY_USER_DOWNLOADED, false)
 
-            copyAssetIfNeeded(context, GEOIP_ASSET, geoIp, appUpdatedMs)
-            copyAssetIfNeeded(context, GEOSITE_ASSET, geoSite, appUpdatedMs)
+            copyAssetIfNeeded(context, GEOIP_ASSET, geoIp, appUpdatedMs, userDownloaded)
+            copyAssetIfNeeded(context, GEOSITE_ASSET, geoSite, appUpdatedMs, userDownloaded)
             bundledReady = geoIp.isFile && geoIp.length() > 1024L && geoSite.isFile && geoSite.length() > 1024L
         }
     }
@@ -65,7 +97,12 @@ object GeoDatabaseManager {
         assetPath: String,
         target: File,
         appUpdatedMs: Long,
+        userDownloaded: Boolean,
     ) {
+        // Never overwrite a newer user-downloaded GeoDB with an older bundled APK asset.
+        if (userDownloaded && target.isFile && target.length() > 1024L) {
+            return
+        }
         if (target.isFile && target.length() > 1024L && target.lastModified() >= appUpdatedMs) {
             return
         }
@@ -74,9 +111,10 @@ object GeoDatabaseManager {
             context.assets.open(assetPath).use { input ->
                 FileOutputStream(tmp).use { output ->
                     input.copyTo(output, bufferSize = 64 * 1024)
+                    output.flush()
+                    output.fd.sync()
                 }
             }
-            if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
@@ -103,61 +141,168 @@ object GeoDatabaseManager {
 
     fun downloadLatestGeoDatabases(context: Context): Result<GeoDatabaseStatus> {
         val dir = clashDir(context)
+        val geoIpDest = File(dir, "geoip.dat")
+        val geoSiteDest = File(dir, "geosite.dat")
+        val geoIpDl = File(dir, "geoip.dat.dl")
+        val geoSiteDl = File(dir, "geosite.dat.dl")
+        val geoIpBak = File(dir, "geoip.dat.bak")
+        val geoSiteBak = File(dir, "geosite.dat.bak")
+
         return runCatching {
-            downloadFileAtomic(GEOIP_URL, File(dir, "geoip.dat"), minBytes = 100_000L)
-            downloadFileAtomic(GEOSITE_URL, File(dir, "geosite.dat"), minBytes = 500_000L)
-            val stamp = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())
-            context.getSharedPreferences(PREFS_GEO, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_UPDATED_AT, "Обновлено $stamp")
-                .apply()
-            getStatus(context)
+            try {
+                // Download and verify both files completely before touching active databases.
+                val ipSum = fetchOptionalChecksum(GEOIP_URL)
+                val siteSum = fetchOptionalChecksum(GEOSITE_URL)
+                downloadToTemp(GEOIP_URL, geoIpDl, minBytes = 100_000L, expectedSha256 = ipSum, label = "geoip.dat")
+                downloadToTemp(GEOSITE_URL, geoSiteDl, minBytes = 500_000L, expectedSha256 = siteSum, label = "geosite.dat")
+
+                // Atomic pair swap with rollback if the second replace fails.
+                val hadIp = backupIfPresent(geoIpDest, geoIpBak)
+                val hadSite = backupIfPresent(geoSiteDest, geoSiteBak)
+                var ipReplaced = false
+                try {
+                    replaceFile(geoIpDl, geoIpDest)
+                    ipReplaced = true
+                    replaceFile(geoSiteDl, geoSiteDest)
+                } catch (e: Exception) {
+                    if (ipReplaced) {
+                        if (hadIp && geoIpBak.isFile) runCatching { replaceFile(geoIpBak, geoIpDest) }
+                    }
+                    if (hadSite && geoSiteBak.isFile) runCatching { replaceFile(geoSiteBak, geoSiteDest) }
+                    throw e
+                }
+
+                val stamp = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())
+                context.getSharedPreferences(PREFS_GEO, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_UPDATED_AT, "Обновлено $stamp")
+                    .putBoolean(KEY_USER_DOWNLOADED, true)
+                    .apply()
+                bundledReady = true
+                getStatus(context)
+            } finally {
+                geoIpDl.delete()
+                geoSiteDl.delete()
+                geoIpBak.delete()
+                geoSiteBak.delete()
+            }
         }
     }
 
-    private fun downloadFileAtomic(url: String, dest: File, minBytes: Long) {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", com.remontyash.relay.core.AppBrand.userAgent(com.remontyash.relay.BuildConfig.VERSION_NAME))
-            .get()
-            .build()
-        val tmp = File(dest.parentFile, "${dest.name}.dl")
-        try {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    error("HTTP ${resp.code} при загрузке ${dest.name}")
+    private fun executeWithAllowedRedirects(initialUrl: String): Response {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_REDIRECTS) {
+            if (!isAllowedGeoUrl(currentUrl)) {
+                error("Недопустимый источник Geo-базы")
+            }
+            val req = Request.Builder()
+                .url(currentUrl)
+                .header("User-Agent", AppBrand.userAgent(BuildConfig.VERSION_NAME))
+                .get()
+                .build()
+            val resp = client.newCall(req).execute()
+            if (resp.code in listOf(301, 302, 303, 307, 308)) {
+                val location = resp.header("Location")
+                val resolved = if (!location.isNullOrBlank()) resp.request.url.resolve(location)?.toString() else null
+                resp.close()
+                if (resolved.isNullOrBlank() || !isAllowedGeoUrl(resolved)) {
+                    error("Небезопасное перенаправление Geo-базы")
                 }
-                val body = resp.body ?: error("Пустой ответ при загрузке ${dest.name}")
-                val contentLen = body.contentLength()
-                if (contentLen > MAX_GEO_BYTES) {
-                    error("Файл ${dest.name} превышает лимит 200 МБ")
-                }
-                FileOutputStream(tmp).use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var total = 0L
+                currentUrl = resolved
+                continue
+            }
+            return resp
+        }
+        error("Слишком много перенаправлений при загрузке Geo-базы")
+    }
+
+    private fun fetchOptionalChecksum(baseUrl: String): String? {
+        for (candidate in listOf("$baseUrl.sha256sum", baseUrl.removeSuffix(".dat") + ".sum")) {
+            val res = runCatching {
+                executeWithAllowedRedirects(candidate).use { resp ->
+                    if (resp.code == 404 || resp.code == 403) return@use null
+                    if (!resp.isSuccessful) error("HTTP ${resp.code} при проверке суммы")
+                    val body = resp.body ?: return@use null
+                    val cl = body.contentLength()
+                    if (cl > MAX_SUM_BYTES) error("Файл контрольной суммы слишком большой")
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(1024)
+                    var total = 0
                     body.byteStream().use { input ->
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
                             total += n
-                            if (total > MAX_GEO_BYTES) {
-                                error("Файл ${dest.name} превышает лимит 200 МБ")
-                            }
+                            if (total > MAX_SUM_BYTES) error("Файл контрольной суммы слишком большой")
                             out.write(buf, 0, n)
                         }
                     }
+                    parseSha256SumText(out.toString(Charsets.UTF_8.name()))
+                        ?: error("Некорректный формат контрольной суммы")
                 }
             }
-            if (tmp.length() < minBytes) {
-                error("Файл ${dest.name} повреждён или слишком мал (${tmp.length()} Б)")
+            res.getOrElse { throw it }?.let { return it }
+        }
+        return null
+    }
+
+    private fun downloadToTemp(
+        url: String,
+        tmp: File,
+        minBytes: Long,
+        expectedSha256: String?,
+        label: String,
+    ) {
+        val md = MessageDigest.getInstance("SHA-256")
+        executeWithAllowedRedirects(url).use { resp ->
+            if (!resp.isSuccessful) {
+                error("HTTP ${resp.code} при загрузке $label")
             }
-            if (dest.exists()) dest.delete()
-            if (!tmp.renameTo(dest)) {
-                tmp.copyTo(dest, overwrite = true)
-                tmp.delete()
+            val body = resp.body ?: error("Пустой ответ при загрузке $label")
+            val contentLen = body.contentLength()
+            if (contentLen > MAX_GEO_BYTES) {
+                error("Файл $label превышает лимит 200 МБ")
             }
-        } finally {
-            if (tmp.exists()) tmp.delete()
+            FileOutputStream(tmp).use { out ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                body.byteStream().use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_GEO_BYTES) {
+                            error("Файл $label превышает лимит 200 МБ")
+                        }
+                        out.write(buf, 0, n)
+                        md.update(buf, 0, n)
+                    }
+                }
+                out.flush()
+                out.fd.sync()
+            }
+        }
+        if (tmp.length() < minBytes) {
+            error("Файл $label повреждён или слишком мал (${tmp.length()} Б)")
+        }
+        if (expectedSha256 != null) {
+            val actual = md.digest().joinToString("") { "%02x".format(it) }
+            if (actual != expectedSha256) {
+                error("Контрольная сумма SHA-256 для $label не совпадает")
+            }
+        }
+    }
+
+    private fun backupIfPresent(src: File, bak: File): Boolean {
+        if (!src.isFile) return false
+        src.copyTo(bak, overwrite = true)
+        return true
+    }
+
+    private fun replaceFile(tmp: File, dest: File) {
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
         }
     }
 }

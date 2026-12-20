@@ -44,6 +44,36 @@ class SecurityAuditTest {
     }
 
     @Test
+    fun sanitizerMasksExtendedCredentialsAndIpv6() {
+        val raw = buildString {
+            append("socks5://alice:s3cr3t@1.2.3.4:1080 ")
+            append("https://bob:hpass@proxy.example.com:8443/sub ")
+            append("short-id=ab12cd public-key=PUBKEY99 pre-shared-key=PSK88 auth-str=AUTH77 ")
+            append("username=myuser obfs_password=OBFSPW x-hwid=deadbeef0123 ")
+            append("""{"password":"jsonpw","uuid":"my-uuid-val","authorization":"Bearer abc.def.ghi"} """)
+            append("authorization: Bearer headerTok123\n")
+            append("public-key: YamlPubKey456\n")
+            append("remote=2001:0db8:85a3:0000:0000:8a2e:0370:7334 peer=2a00:1450:4001:80b::200e ")
+            append("loop=::1 link=fe80::1 time=12:34:56")
+        }
+        val clean = LogSanitizer.redact(raw, maskPublicIps = true)
+        listOf(
+            "s3cr3t", "hpass", "ab12cd", "PUBKEY99", "PSK88", "AUTH77",
+            "myuser", "OBFSPW", "deadbeef0123", "jsonpw", "my-uuid-val",
+            "abc.def.ghi", "headerTok123", "YamlPubKey456",
+            "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "2a00:1450:4001:80b::200e",
+        ).forEach { secret ->
+            assertFalse("Secret leaked: $secret in $clean", clean.contains(secret))
+        }
+        assertTrue(clean.contains("socks5://[REDACTED]"))
+        assertTrue(clean.contains("https://[REDACTED]"))
+        assertTrue(clean.contains("[IPv6]"))
+        assertTrue(clean.contains("::1"))
+        assertTrue(clean.contains("fe80::1"))
+        assertTrue(clean.contains("12:34:56"))
+    }
+
+    @Test
     fun splitTunnelingExcludesOwnPackage() {
         val cfg = SplitTunnelingConfig(
             mode = SplitTunnelMode.ALLOW_LIST,

@@ -19,8 +19,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -30,6 +33,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 data class SubscriptionFetchResult(
     val nodes: List<ServerNode>,
@@ -47,22 +51,153 @@ object SubscriptionParser {
     private const val MAX_SUBSCRIPTION_BYTES = 4 * 1024 * 1024
     private const val MAX_PARSED_NODES = 1500
     private const val MAX_JSON_DEPTH = 16
+    private const val MAX_REDIRECTS = 5
+
+    private val WEAK_SS_CIPHERS = setOf(
+        "none", "plain", "rc4", "rc4-md5", "rc4-md5-6",
+        "aes-128-cfb", "aes-192-cfb", "aes-256-cfb",
+        "aes-128-ctr", "aes-192-ctr", "aes-256-ctr",
+        "bf-cfb", "camellia-128-cfb", "camellia-192-cfb", "camellia-256-cfb",
+        "salsa20", "chacha20",
+    )
 
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
     }
 
-    private fun isValidServerHost(host: String): Boolean {
+    private fun isBlockedIpv4(a: Int, b: Int): Boolean =
+        a == 0 || a == 127 || (a == 169 && b == 254)
+
+    private fun parseIpv6Hextets(input: String): IntArray? {
+        val raw = input.removePrefix("[").removeSuffix("]")
+        if (!raw.contains(':')) return null
+        val halves = raw.split("::", limit = 3)
+        if (halves.size > 2) return null
+
+        fun parsePart(part: String): List<Int>? {
+            if (part.isEmpty()) return emptyList()
+            val tokens = part.split(':')
+            val out = ArrayList<Int>(tokens.size + 1)
+            for (i in tokens.indices) {
+                val tok = tokens[i]
+                if (tok.contains('.')) {
+                    if (i != tokens.lastIndex) return null
+                    val octs = tok.split('.')
+                    if (octs.size != 4) return null
+                    val nums = octs.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return null }
+                    out.add((nums[0] shl 8) or nums[1])
+                    out.add((nums[2] shl 8) or nums[3])
+                } else {
+                    if (tok.isEmpty() || tok.length > 4) return null
+                    val v = tok.toIntOrNull(16) ?: return null
+                    if (v !in 0..0xFFFF) return null
+                    out.add(v)
+                }
+            }
+            return out
+        }
+
+        val left = parsePart(halves[0]) ?: return null
+        return if (halves.size == 1) {
+            if (left.size != 8) null else left.toIntArray()
+        } else {
+            val right = parsePart(halves[1]) ?: return null
+            val missing = 8 - left.size - right.size
+            if (missing < 0) return null
+            IntArray(8).also { arr ->
+                left.forEachIndexed { idx, v -> arr[idx] = v }
+                right.forEachIndexed { idx, v -> arr[left.size + missing + idx] = v }
+            }
+        }
+    }
+
+    internal fun isValidServerHost(host: String): Boolean {
         val trimmed = host.trim()
-        return trimmed.isNotEmpty() && !trimmed.contains('%') && !trimmed.any { it.isISOControl() || it.isWhitespace() }
+        if (trimmed.isEmpty() || trimmed.contains('%') || trimmed.any { it.isISOControl() || it.isWhitespace() }) {
+            return false
+        }
+        val lower = trimmed.lowercase(Locale.ROOT).trimEnd('.').removePrefix("[").removeSuffix("]")
+        if (lower == "localhost" || lower.endsWith(".localhost") || lower == "metadata.google.internal") {
+            return false
+        }
+        val ipv6 = parseIpv6Hextets(lower)
+        if (ipv6 != null) {
+            val allZero = ipv6.all { it == 0 }
+            val isLoopback = ipv6.take(7).all { it == 0 } && ipv6[7] == 1
+            val isLinkLocal = (ipv6[0] and 0xFFC0) == 0xFE80
+            val isV4Mapped = ipv6.take(5).all { it == 0 } && ipv6[5] == 0xFFFF
+            if (allZero || isLoopback || isLinkLocal) return false
+            if (isV4Mapped) {
+                val a = ipv6[6] ushr 8
+                val b = ipv6[6] and 0xFF
+                if (isBlockedIpv4(a, b)) return false
+            }
+            return true
+        }
+        if (lower.contains(':')) return false
+        val parts = lower.split('.')
+        if (parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.length <= 3 && p.all(Char::isDigit) }) {
+            val octets = parts.map { it.toIntOrNull() ?: return false }
+            if (octets.any { it !in 0..255 }) return false
+            if (isBlockedIpv4(octets[0], octets[1])) return false
+        }
+        return true
+    }
+
+    internal fun exceedsJsonDepth(input: String, maxDepth: Int = MAX_JSON_DEPTH): Boolean {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (ch in input) {
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{', '[' -> {
+                    depth++
+                    if (depth > maxDepth) return true
+                }
+                '}', ']' -> if (depth > 0) depth--
+            }
+        }
+        return false
+    }
+
+    internal fun sanitizeWebPageUrl(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
+        val parsed = trimmed.toHttpUrlOrNull() ?: return null
+        return if (parsed.scheme == "https") trimmed else null
+    }
+
+    private fun isNodeInsecure(
+        protocol: Protocol,
+        tls: Boolean,
+        skipCertVerify: Boolean,
+        cipher: String? = null,
+        hasReality: Boolean = false,
+    ): Boolean {
+        if (skipCertVerify) return true
+        if (protocol == Protocol.SHADOWSOCKS && cipher?.lowercase(Locale.ROOT) in WEAK_SS_CIPHERS) return true
+        if (protocol == Protocol.VLESS && !tls && !hasReality) return true
+        if ((protocol == Protocol.HTTP || protocol.name == "SOCKS5") && !tls) return true
+        return false
     }
 
     private val httpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .followRedirects(false)
             .followSslRedirects(false)
             .build()
     }
@@ -108,20 +243,90 @@ object SubscriptionParser {
         )
     }
 
+    private fun executeSubscriptionGet(
+        initialUrl: String,
+        ua: String,
+        device: DeviceIdentity?,
+        sendMikanHeaders: Boolean,
+        callRef: AtomicReference<Call?>?,
+    ): Response {
+        val initialParsed = initialUrl.toHttpUrlOrNull()
+            ?: error("Некорректная ссылка подписки")
+        if (!isValidServerHost(initialParsed.host)) {
+            error("Недопустимый адрес сервера подписки")
+        }
+        val initialHost = initialParsed.host.lowercase(Locale.ROOT)
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_REDIRECTS) {
+            val parsed = currentUrl.toHttpUrlOrNull() ?: error("Некорректный адрес перенаправления")
+            if (parsed.scheme != "https") {
+                error("Перенаправление на небезопасный протокол ${parsed.scheme}:// заблокировано")
+            }
+            if (!isValidServerHost(parsed.host)) {
+                error("Перенаправление на недопустимый адрес заблокировано")
+            }
+            val sameHost = parsed.host.lowercase(Locale.ROOT) == initialHost
+            val builder = Request.Builder()
+                .url(currentUrl)
+                .header("User-Agent", ua)
+                .get()
+            // Never leak device identity headers across cross-host redirects or over non-HTTPS.
+            if (device != null && sameHost) {
+                builder
+                    .header("x-hwid", device.hwid)
+                    .header("x-device-os", device.os)
+                    .header("x-ver-os", device.verOs)
+                    .header("x-device-model", device.model)
+                    .header("x-device-locale", device.locale)
+            }
+            if (sendMikanHeaders && sameHost) {
+                builder
+                    .header("X-Mikan-App", "ASTAT/${AppBrand.RELEASE_VERSION}")
+                    .header("X-Mikan-Features", "groups, conn")
+                    .header("x-app-version", AppBrand.RELEASE_VERSION)
+            }
+            val call = httpClient.newCall(builder.build())
+            callRef?.set(call)
+            val resp = call.execute()
+            if (resp.code in listOf(301, 302, 303, 307, 308)) {
+                val location = resp.header("Location")
+                val resolved = if (!location.isNullOrBlank()) resp.request.url.resolve(location)?.toString() else null
+                resp.close()
+                if (resolved.isNullOrBlank()) error("Пустой адрес перенаправления")
+                currentUrl = resolved
+                continue
+            }
+            return resp
+        }
+        error("Слишком много перенаправлений подписки")
+    }
+
     fun fetchSubscription(
         url: String,
         fallbackGroup: String,
         context: Context? = null,
+        sendDeviceIdentity: Boolean = true,
+        callRef: AtomicReference<Call?>? = null,
     ): Result<SubscriptionFetchResult> {
         val cleanUrl = url.trim()
-        if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
-            !cleanUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            return Result.failure(IllegalArgumentException("Ссылка подписки должна начинаться с http:// или https://"))
+        if (cleanUrl.startsWith("http://", ignoreCase = true)) {
+            return Result.failure(
+                IllegalArgumentException("Небезопасные ссылки http:// не поддерживаются — используйте https://")
+            )
+        }
+        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Ссылка подписки должна начинаться с https://"))
+        }
+        val parsedInitial = cleanUrl.toHttpUrlOrNull()
+            ?: return Result.failure(IllegalArgumentException("Некорректная ссылка подписки"))
+        if (!isValidServerHost(parsedInitial.host)) {
+            return Result.failure(IllegalArgumentException("Недопустимый адрес сервера подписки"))
         }
 
-        val device = resolveDeviceIdentity(context)
-        val nativeAstatUa = "ASTAT/${AppBrand.RELEASE_VERSION}/Android (mihomo/1.19.26)"
+        val device = if (sendDeviceIdentity) resolveDeviceIdentity(context) else null
+        val coreVer = runCatching { com.github.kr328.clash.core.CitrusEngine.coreVersion() }
+            .getOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: "citrus"
+        val nativeAstatUa = "ASTAT/${AppBrand.RELEASE_VERSION}/Android (citrus/$coreVer)"
         val attempts = listOf(
             nativeAstatUa to true,
             AppBrand.userAgent(AppBrand.RELEASE_VERSION) to false,
@@ -130,22 +335,7 @@ object SubscriptionParser {
         var lastError = "Не удалось загрузить подписку"
         for ((ua, sendMikanHeaders) in attempts) {
             try {
-                val builder = Request.Builder()
-                    .url(cleanUrl)
-                    .header("User-Agent", ua)
-                    .header("x-hwid", device.hwid)
-                    .header("x-device-os", device.os)
-                    .header("x-ver-os", device.verOs)
-                    .header("x-device-model", device.model)
-                    .header("x-device-locale", device.locale)
-                    .get()
-                if (sendMikanHeaders) {
-                    builder
-                        .header("X-Mikan-App", "kabosu/0.2.1-beta.1")
-                        .header("X-Mikan-Features", "groups, conn")
-                        .header("x-app-version", AppBrand.RELEASE_VERSION)
-                }
-                httpClient.newCall(builder.build()).execute().use { resp ->
+                executeSubscriptionGet(cleanUrl, ua, device, sendMikanHeaders, callRef).use { resp ->
                     if (!resp.isSuccessful) {
                         lastError = "Сервер подписки вернул HTTP ${resp.code}"
                         return@use
@@ -177,8 +367,8 @@ object SubscriptionParser {
                     val title = resp.header("profile-title")?.let(::decodeProfileTitle)
                     val isMikan = resp.headers.names().any { it.lowercase(Locale.ROOT).startsWith("x-mikan-") }
                     val mikanConn = resp.header("x-mikan-conn")?.trim()?.takeIf { it.isNotEmpty() }
-                    val interval = resp.header("profile-update-interval")?.trim()?.toIntOrNull()
-                    val webUrl = resp.header("profile-web-page-url")?.trim()?.takeIf { it.isNotEmpty() }
+                    val interval = resp.header("profile-update-interval")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+                    val webUrl = sanitizeWebPageUrl(resp.header("profile-web-page-url"))
                     val (used, total, expire) = resp.header("subscription-userinfo")
                         ?.let(::parseUserInfo)
                         ?: Triple(null, null, null)
@@ -204,6 +394,8 @@ object SubscriptionParser {
                 }
             } catch (e: Exception) {
                 lastError = "Ошибка загрузки (${e.javaClass.simpleName})"
+            } finally {
+                callRef?.set(null)
             }
         }
         return Result.failure(IllegalStateException(lastError))
@@ -234,7 +426,7 @@ object SubscriptionParser {
         val out = mutableListOf<ServerNode>()
         val seenIds = linkedSetOf<String>()
 
-        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && !exceedsJsonDepth(trimmed)) {
             runCatching { json.parseToJsonElement(trimmed) }.getOrNull()?.let { root ->
                 extractJsonNodes(root, group, out, seenIds, depth = 0)
             }
@@ -350,6 +542,7 @@ object SubscriptionParser {
         }
 
         for (rawLine in text.lines()) {
+            if (out.size >= MAX_PARSED_NODES) break
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
             if (trimmed == "proxies:") {
@@ -371,9 +564,11 @@ object SubscriptionParser {
                 }
                 flushItem()
                 if (body.startsWith("{") && body.endsWith("}")) {
-                    runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()?.let { obj ->
-                        parseStructuredOutbound(obj, group)?.let { node ->
-                            if (seenIds.add(node.id)) out.add(node)
+                    if (out.size < MAX_PARSED_NODES && !exceedsJsonDepth(body)) {
+                        runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()?.let { obj ->
+                            parseStructuredOutbound(obj, group)?.let { node ->
+                                if (seenIds.add(node.id)) out.add(node)
+                            }
                         }
                     }
                 } else if (body.contains(":")) {
@@ -431,7 +626,7 @@ object SubscriptionParser {
                 .map { parseYamlScalar(it, depth + 1) }
             return JsonArray(items)
         }
-        if (clean.startsWith("{") && clean.endsWith("}")) {
+        if (clean.startsWith("{") && clean.endsWith("}") && !exceedsJsonDepth(clean, MAX_YAML_SCALAR_DEPTH)) {
             runCatching { return json.parseToJsonElement(clean) }
         }
         val unquoted = clean.trim('"', '\'').trim()
@@ -514,6 +709,7 @@ object SubscriptionParser {
                     reality = reality,
                     transport = TransportParams(network, path, host, mode, svc),
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.VLESS, tls, skipCert, hasReality = reality != null),
                 )
             }
             "hysteria2", "hy2" -> {
@@ -559,6 +755,7 @@ object SubscriptionParser {
                     downMbps = obj["down_mbps"]?.asInt(),
                     transport = TransportParams(network = "udp"),
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.HYSTERIA2, true, skipCert),
                 )
             }
             "trojan" -> {
@@ -569,6 +766,7 @@ object SubscriptionParser {
                 val wsOpts = obj["ws-opts"] as? JsonObject
                 val grpcOpts = obj["grpc-opts"] as? JsonObject
                 val network = (trObj?.get("type")?.asStr() ?: obj["network"]?.asStr() ?: "tcp").lowercase(Locale.ROOT)
+                val skipCert = obj["skip-cert-verify"]?.asBool() ?: tlsObj?.get("insecure")?.asBool() ?: false
                 ServerNode(
                     id = stableId("trojan", "$server:$port:$password:$name"),
                     name = name,
@@ -581,7 +779,7 @@ object SubscriptionParser {
                     tls = true,
                     sni = sni,
                     fingerprint = obj["client-fingerprint"]?.asStr(),
-                    skipCertVerify = obj["skip-cert-verify"]?.asBool() ?: tlsObj?.get("insecure")?.asBool() ?: false,
+                    skipCertVerify = skipCert,
                     transport = TransportParams(
                         network = network,
                         path = (wsOpts ?: trObj)?.get("path")?.asStr(),
@@ -589,13 +787,14 @@ object SubscriptionParser {
                         serviceName = grpcOpts?.get("grpc-service-name")?.asStr() ?: trObj?.get("service_name")?.asStr(),
                     ),
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.TROJAN, true, skipCert),
                 )
             }
             "ss", "shadowsocks" -> {
                 val cipher = (obj["cipher"] ?: obj["method"])?.asStr()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
                 val password = obj["password"]?.asStr() ?: return null
                 ServerNode(
-                    id = stableId("ss", "$server:$port:$cipher:$name"),
+                    id = stableId("ss", "$server:$port:$cipher:$password:$name"),
                     name = name,
                     group = group,
                     countryCode = cc,
@@ -605,12 +804,14 @@ object SubscriptionParser {
                     credential = password,
                     cipher = cipher,
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.SHADOWSOCKS, false, false, cipher = cipher),
                 )
             }
             "tuic" -> {
                 val uuid = obj["uuid"]?.asStr()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
                 val pw = obj["password"]?.asStr().orEmpty()
                 val tlsObj = obj["tls"] as? JsonObject
+                val skipCert = obj["skip-cert-verify"]?.asBool() ?: tlsObj?.get("insecure")?.asBool() ?: false
                 ServerNode(
                     id = stableId("tuic", "$server:$port:$uuid:$name"),
                     name = name,
@@ -624,9 +825,10 @@ object SubscriptionParser {
                     tls = true,
                     sni = obj["sni"]?.asStr() ?: tlsObj?.get("server_name")?.asStr(),
                     alpn = listOf("h3"),
-                    skipCertVerify = obj["skip-cert-verify"]?.asBool() ?: tlsObj?.get("insecure")?.asBool() ?: false,
+                    skipCertVerify = skipCert,
                     transport = TransportParams(network = "udp"),
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.TUIC, true, skipCert),
                 )
             }
             "wireguard", "wg" -> {
@@ -656,6 +858,7 @@ object SubscriptionParser {
             "anytls" -> {
                 val pw = obj["password"]?.asStr() ?: return null
                 val tlsObj = obj["tls"] as? JsonObject
+                val skipCert = obj["skip-cert-verify"]?.asBool() ?: false
                 ServerNode(
                     id = stableId("anytls", "$server:$port:$pw:$name"),
                     name = name,
@@ -668,15 +871,18 @@ object SubscriptionParser {
                     tls = true,
                     sni = obj["sni"]?.asStr() ?: tlsObj?.get("server_name")?.asStr(),
                     fingerprint = obj["client-fingerprint"]?.asStr(),
-                    skipCertVerify = obj["skip-cert-verify"]?.asBool() ?: false,
+                    skipCertVerify = skipCert,
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.ANYTLS, true, skipCert),
                 )
             }
             "socks5", "socks" -> {
                 val user = obj["username"]?.asStr()
                 val pw = obj["password"]?.asStr().orEmpty()
+                val tls = obj["tls"]?.asBool() ?: false
+                val skipCert = obj["skip-cert-verify"]?.asBool() ?: false
                 ServerNode(
-                    id = stableId("socks5", "$server:$port:$name"),
+                    id = stableId("socks5", "$server:$port:${user.orEmpty()}:$pw:$name"),
                     name = name,
                     group = group,
                     countryCode = cc,
@@ -685,15 +891,19 @@ object SubscriptionParser {
                     port = port,
                     credential = pw,
                     flow = user,
-                    tls = obj["tls"]?.asBool() ?: false,
+                    tls = tls,
+                    skipCertVerify = skipCert,
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.SOCKS5, tls, skipCert),
                 )
             }
             "http" -> {
                 val user = obj["username"]?.asStr()
                 val pw = obj["password"]?.asStr().orEmpty()
+                val tls = obj["tls"]?.asBool() ?: false
+                val skipCert = obj["skip-cert-verify"]?.asBool() ?: false
                 ServerNode(
-                    id = stableId("http", "$server:$port:$name"),
+                    id = stableId("http", "$server:$port:${user.orEmpty()}:$pw:$name"),
                     name = name,
                     group = group,
                     countryCode = cc,
@@ -702,9 +912,11 @@ object SubscriptionParser {
                     port = port,
                     credential = pw,
                     flow = user,
-                    tls = obj["tls"]?.asBool() ?: false,
+                    tls = tls,
                     sni = obj["sni"]?.asStr(),
+                    skipCertVerify = skipCert,
                     rawProxyConfigJson = rawProxyJson,
+                    insecure = isNodeInsecure(Protocol.HTTP, tls, skipCert),
                 )
             }
             else -> null
@@ -855,6 +1067,7 @@ object SubscriptionParser {
             reality = reality,
             transport = transport,
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.VLESS, tls, skipCert, hasReality = reality != null),
         )
     }
 
@@ -884,7 +1097,7 @@ object SubscriptionParser {
         val skipCert = (q["insecure"] ?: q["allowinsecure"])?.let { it == "1" || it.equals("true", true) } ?: false
         val obfsTag = obfs?.kind ?: "plain"
         return ServerNode(
-            id = stableId("hy2", "${p.host}:$port:$obfsTag:$name"),
+            id = stableId("hy2", "${p.host}:$port:$credential:$obfsTag:$name"),
             name = name,
             group = group,
             countryCode = cc,
@@ -903,6 +1116,7 @@ object SubscriptionParser {
             downMbps = (q["downmbps"] ?: q["down"])?.let(::parseBandwidthMbps),
             transport = TransportParams(network = "udp"),
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.HYSTERIA2, true, skipCert),
         )
     }
 
@@ -915,6 +1129,7 @@ object SubscriptionParser {
         val name = Formatters.cleanNodeName(rawName, cc)
         val q = p.query
         val network = q["type"]?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: "tcp"
+        val skipCert = (q["allowinsecure"] ?: q["insecure"])?.let { it == "1" || it.equals("true", true) } ?: false
         return ServerNode(
             id = stableId("trojan", "${p.host}:$port:$password:$name"),
             name = name,
@@ -928,7 +1143,7 @@ object SubscriptionParser {
             sni = q["sni"]?.takeIf { it.isNotEmpty() },
             alpn = q["alpn"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
             fingerprint = q["fp"]?.takeIf { it.isNotEmpty() },
-            skipCertVerify = (q["allowinsecure"] ?: q["insecure"])?.let { it == "1" || it.equals("true", true) } ?: false,
+            skipCertVerify = skipCert,
             transport = TransportParams(
                 network = network,
                 path = q["path"]?.takeIf { it.isNotEmpty() },
@@ -936,6 +1151,7 @@ object SubscriptionParser {
                 serviceName = q["servicename"]?.takeIf { it.isNotEmpty() },
             ),
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.TROJAN, true, skipCert),
         )
     }
 
@@ -985,7 +1201,7 @@ object SubscriptionParser {
         val cc = detectCountryCode(rawName)
         val name = Formatters.cleanNodeName(rawName, cc)
         return ServerNode(
-            id = stableId("ss", "$server:$port:$method:$name"),
+            id = stableId("ss", "$server:$port:$method:$password:$name"),
             name = name,
             group = group,
             countryCode = cc,
@@ -995,6 +1211,7 @@ object SubscriptionParser {
             credential = password,
             cipher = method,
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.SHADOWSOCKS, false, false, cipher = method),
         )
     }
 
@@ -1012,6 +1229,8 @@ object SubscriptionParser {
         val extra = linkedMapOf<String, JsonElement>()
         q["congestion_control"]?.takeIf { it.isNotEmpty() }?.let { extra["congestion-controller"] = JsonPrimitive(it) }
         q["udp_relay_mode"]?.takeIf { it.isNotEmpty() }?.let { extra["udp-relay-mode"] = JsonPrimitive(it) }
+        val skipCert = (q["allowinsecure"] ?: q["allow_insecure"] ?: q["insecure"])
+            ?.let { it == "1" || it.equals("true", true) } ?: false
         return ServerNode(
             id = stableId("tuic", "${p.host}:$port:$uuid:$name"),
             name = name,
@@ -1026,11 +1245,11 @@ object SubscriptionParser {
             sni = q["sni"]?.takeIf { it.isNotEmpty() },
             alpn = q["alpn"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
                 ?.takeIf { it.isNotEmpty() } ?: listOf("h3"),
-            skipCertVerify = (q["allowinsecure"] ?: q["allow_insecure"] ?: q["insecure"])
-                ?.let { it == "1" || it.equals("true", true) } ?: false,
+            skipCertVerify = skipCert,
             transport = TransportParams(network = "udp"),
             extraParamsJson = if (extra.isNotEmpty()) json.encodeToString(JsonObject.serializer(), JsonObject(extra)) else null,
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.TUIC, true, skipCert),
         )
     }
 
@@ -1076,6 +1295,7 @@ object SubscriptionParser {
         val rawName = p.fragment ?: "${p.host}:$port"
         val cc = detectCountryCode(rawName)
         val name = Formatters.cleanNodeName(rawName, cc)
+        val skipCert = (q["insecure"] ?: q["allowinsecure"])?.let { it == "1" || it.equals("true", true) } ?: false
         return ServerNode(
             id = stableId("anytls", "${p.host}:$port:$pw:$name"),
             name = name,
@@ -1088,8 +1308,9 @@ object SubscriptionParser {
             tls = true,
             sni = q["sni"]?.takeIf { it.isNotEmpty() },
             fingerprint = q["fp"]?.takeIf { it.isNotEmpty() },
-            skipCertVerify = (q["insecure"] ?: q["allowinsecure"])?.let { it == "1" || it.equals("true", true) } ?: false,
+            skipCertVerify = skipCert,
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.ANYTLS, true, skipCert),
         )
     }
 
@@ -1103,7 +1324,7 @@ object SubscriptionParser {
         val cc = detectCountryCode(rawName)
         val name = Formatters.cleanNodeName(rawName, cc)
         return ServerNode(
-            id = stableId("socks5", "${p.host}:$port:$name"),
+            id = stableId("socks5", "${p.host}:$port:${user.orEmpty()}:$pw:$name"),
             name = name,
             group = group,
             countryCode = cc,
@@ -1113,6 +1334,7 @@ object SubscriptionParser {
             credential = pw,
             flow = user,
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.SOCKS5, false, false),
         )
     }
 
@@ -1127,7 +1349,7 @@ object SubscriptionParser {
         val cc = detectCountryCode(rawName)
         val name = Formatters.cleanNodeName(rawName, cc)
         return ServerNode(
-            id = stableId("http", "${p.host}:$port:$name"),
+            id = stableId("http", "${p.host}:$port:${user.orEmpty()}:$pw:$name"),
             name = name,
             group = group,
             countryCode = cc,
@@ -1138,6 +1360,7 @@ object SubscriptionParser {
             flow = user,
             tls = isHttps,
             rawUri = raw,
+            insecure = isNodeInsecure(Protocol.HTTP, isHttps, false),
         )
     }
 
@@ -1152,14 +1375,15 @@ object SubscriptionParser {
             val k = part.substring(0, eq).trim().lowercase(Locale.ROOT)
             val v = part.substring(eq + 1).trim()
             when (k) {
-                "upload" -> upload = v.toLongOrNull()
-                "download" -> download = v.toLongOrNull()
+                "upload" -> upload = v.toLongOrNull()?.coerceAtLeast(0L)
+                "download" -> download = v.toLongOrNull()?.coerceAtLeast(0L)
                 "total" -> total = v.toLongOrNull()?.takeIf { it > 0L }
                 "expire" -> expire = v.toLongOrNull()?.takeIf { it > 0L }
             }
         }
         val used = when {
-            upload != null && download != null -> upload + download
+            upload != null && download != null ->
+                if (Long.MAX_VALUE - upload < download) Long.MAX_VALUE else upload + download
             upload != null -> upload
             download != null -> download
             else -> null

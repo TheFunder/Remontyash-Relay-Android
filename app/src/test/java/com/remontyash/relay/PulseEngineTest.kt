@@ -4,7 +4,7 @@ import com.remontyash.relay.core.PulseEngine
 import com.remontyash.relay.core.PulseSample
 import com.remontyash.relay.core.ServiceCheck
 import com.remontyash.relay.data.RoutingMode
-import com.remontyash.relay.ui.components.isVersionBefore330
+import com.remontyash.relay.ui.components.isVersionBefore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,12 +98,32 @@ class PulseEngineTest {
     }
 
     @Test
-    fun detectsPre330VersionsCleanly() {
-        assertFalse(isVersionBefore330(null))
-        assertTrue(isVersionBefore330("2.1.2"))
-        assertTrue(isVersionBefore330("v2.0.3-alpha"))
-        assertTrue(isVersionBefore330("3.0.3"))
-        assertTrue(isVersionBefore330("3.2.2"))
-        assertFalse(isVersionBefore330("v3.3.0"))
+    fun detectsOlderVersionsCleanly() {
+        assertFalse(isVersionBefore(null, "3.4.0"))
+        assertTrue(isVersionBefore("2.1.2", "3.4.0"))
+        assertTrue(isVersionBefore("v2.0.3-alpha", "3.4.0"))
+        assertTrue(isVersionBefore("3.0.3", "3.4.0"))
+        assertTrue(isVersionBefore("3.3.3", "3.4.0"))
+        assertFalse(isVersionBefore("v3.4.0", "3.4.0"))
+        assertFalse(isVersionBefore("3.5.0", "3.4.0"))
+    }
+
+    @Test
+    fun reachabilityRejects403And451AndSanitizesModeLabel() {
+        assertTrue(PulseEngine.isReachableHttpCode(200))
+        assertTrue(PulseEngine.isReachableHttpCode(204))
+        assertTrue(PulseEngine.isReachableHttpCode(302))
+        assertTrue(PulseEngine.isReachableHttpCode(401))
+        assertTrue(PulseEngine.isReachableHttpCode(405))
+        assertTrue(PulseEngine.isReachableHttpCode(429))
+        assertFalse(PulseEngine.isReachableHttpCode(403))
+        assertFalse(PulseEngine.isReachableHttpCode(451))
+        assertFalse(PulseEngine.isReachableHttpCode(500))
+        assertFalse(PulseEngine.isReachableHttpCode(503))
+
+        val sanitized = PulseEngine.sanitizeModeLabelForReport("TUN Mode (secret-node-2001:db8::1)")
+        assertFalse(sanitized.contains("secret-node"))
+        assertFalse(sanitized.contains("2001:db8::1"))
+        assertTrue(sanitized.contains("(ASTAT)"))
     }
 }

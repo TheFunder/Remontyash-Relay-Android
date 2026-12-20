@@ -1,15 +1,20 @@
 package com.remontyash.relay.data
 
 import android.content.Context
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
 
 class RelayRepository(context: Context) {
     private val appContext = context.applicationContext
     private val stateFile = File(appContext.filesDir, "relay_state.json")
-    private val tmpFile = File(appContext.filesDir, "relay_state.json.tmp")
+    private val stateBakFile = File(appContext.filesDir, "relay_state.json.bak")
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val profileDir = File(appContext.noBackupFilesDir, "active_profile")
+    private val proxyMapFile = File(profileDir, "proxy_map.json")
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -17,31 +22,61 @@ class RelayRepository(context: Context) {
         encodeDefaults = true
     }
 
+    private val stringMapSerializer = MapSerializer(String.serializer(), String.serializer())
+
     @Synchronized
     fun loadState(): StoredRelayState {
-        if (!stateFile.isFile) return StoredRelayState()
+        loadStateFromFile(stateFile)?.let { return it }
+        if (stateFile.isFile) {
+            runCatching {
+                com.remontyash.relay.vpn.RelayVpnService.appendLog(
+                    "WARN",
+                    "Основной файл состояния повреждён — попытка восстановления из резервной копии",
+                )
+            }
+        }
+        loadStateFromFile(stateBakFile)?.let { recovered ->
+            runCatching { saveState(recovered) }
+            runCatching {
+                com.remontyash.relay.vpn.RelayVpnService.appendLog(
+                    "INFO",
+                    "Состояние восстановлено из резервной копии",
+                )
+            }
+            return recovered
+        }
+        return StoredRelayState()
+    }
+
+    private fun loadStateFromFile(file: File): StoredRelayState? {
+        if (!file.isFile || file.length() <= 0L) return null
         return runCatching {
-            val loaded = json.decodeFromString(StoredRelayState.serializer(), stateFile.readText())
+            val loaded = json.decodeFromString(StoredRelayState.serializer(), file.readText(StandardCharsets.UTF_8))
             if (loaded.settings.lastSeenVersion == null &&
-                (loaded.nodes.isNotEmpty() || loaded.subscriptions.isNotEmpty() || loaded.schemaVersion == 1)
+                (loaded.nodes.isNotEmpty() || loaded.subscriptions.isNotEmpty())
             ) {
                 loaded.copy(settings = loaded.settings.copy(lastSeenVersion = "2.1.2"))
             } else {
                 loaded
             }
-        }.getOrDefault(StoredRelayState())
+        }.getOrNull()
     }
 
     @Synchronized
     fun saveState(state: StoredRelayState) {
         val encoded = json.encodeToString(StoredRelayState.serializer(), state)
-        stateFile.parentFile?.mkdirs()
-        tmpFile.writeText(encoded)
-        if (!tmpFile.renameTo(stateFile)) {
-            stateFile.writeText(encoded)
-            tmpFile.delete()
-        }
+        writeFileAtomic(stateFile, encoded, backupFile = stateBakFile)
         syncRuntimePrefs(state.settings)
+    }
+
+    @Synchronized
+    fun updateSelectedServerId(serverId: String) {
+        if (serverId.isBlank()) return
+        val current = loadState()
+        if (current.nodes.none { it.id == serverId }) return
+        if (current.settings.selectedServerId != serverId) {
+            saveState(current.copy(settings = current.settings.copy(selectedServerId = serverId)))
+        }
     }
 
     fun syncRuntimePrefs(settings: AppSettings) {
@@ -56,14 +91,18 @@ class RelayRepository(context: Context) {
             .apply()
     }
 
-    fun writeActiveProfileConfig(configYaml: String, selectedProxyName: String): File {
+    @Synchronized
+    fun writeActiveProfileConfig(
+        configYaml: String,
+        selectedProxyName: String,
+        proxyNameToNodeId: Map<String, String>? = null,
+    ): File {
         profileDir.mkdirs()
         val configFile = File(profileDir, "config.yaml")
-        val tmp = File(profileDir, "config.yaml.tmp")
-        tmp.writeText(configYaml)
-        if (!tmp.renameTo(configFile)) {
-            configFile.writeText(configYaml)
-            tmp.delete()
+        writeFileAtomic(configFile, configYaml, backupFile = null)
+        if (proxyNameToNodeId != null) {
+            val encodedMap = json.encodeToString(stringMapSerializer, proxyNameToNodeId)
+            writeFileAtomic(proxyMapFile, encodedMap, backupFile = null)
         }
         prefs.edit()
             .putString(KEY_PROFILE_DIR, profileDir.absolutePath)
@@ -71,6 +110,14 @@ class RelayRepository(context: Context) {
             .putBoolean(KEY_HAS_PROFILE, configYaml.isNotBlank())
             .apply()
         return profileDir
+    }
+
+    @Synchronized
+    fun readActiveProxyNodeMap(): Map<String, String> {
+        if (!proxyMapFile.isFile) return emptyMap()
+        return runCatching {
+            json.decodeFromString(stringMapSerializer, proxyMapFile.readText(StandardCharsets.UTF_8))
+        }.getOrDefault(emptyMap())
     }
 
     fun activeProfileDir(): File = profileDir
@@ -96,6 +143,39 @@ class RelayRepository(context: Context) {
             splitMode = splitMode,
             splitPackages = prefs.getStringSet(KEY_SPLIT_PACKAGES, emptySet())?.toSet() ?: emptySet(),
         )
+    }
+
+    private fun writeFileAtomic(target: File, content: String, backupFile: File?) {
+        val parent = target.parentFile ?: error("Missing parent directory for ${target.name}")
+        parent.mkdirs()
+        val tmp = File(parent, "${target.name}.tmp")
+        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+        FileOutputStream(tmp).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+            fos.fd.sync()
+        }
+        if (backupFile != null && target.isFile && target.length() > 0L) {
+            val bakTmp = File(parent, "${backupFile.name}.tmp")
+            runCatching {
+                target.copyTo(bakTmp, overwrite = true)
+                FileOutputStream(bakTmp, true).use { it.fd.sync() }
+                if (!bakTmp.renameTo(backupFile)) {
+                    bakTmp.copyTo(backupFile, overwrite = true)
+                    bakTmp.delete()
+                }
+            }.onFailure {
+                bakTmp.delete()
+            }
+        }
+        if (!tmp.renameTo(target)) {
+            FileOutputStream(target).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                fos.fd.sync()
+            }
+            tmp.delete()
+        }
     }
 
     data class TileLaunchParams(

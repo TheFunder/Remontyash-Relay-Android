@@ -1,8 +1,11 @@
 package com.remontyash.relay.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -58,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,6 +90,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.remontyash.relay.core.ErrorHumanizer
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.Formatters
+import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.ServerNode
 import com.remontyash.relay.data.StoredRelayState
@@ -122,8 +127,11 @@ fun HomeScreen(
     stored: StoredRelayState,
     runtimeFlow: StateFlow<RelayRuntimeState>,
     testingDelays: Boolean,
+    settingsChangedWhileConnected: Boolean = false,
+    nodeIdToProxyName: Map<String, String> = emptyMap(),
     onConnectToggle: () -> Unit,
     onRestartCore: () -> Unit,
+    onReconnect: () -> Unit = onRestartCore,
     onToggleSmartRu: (Boolean) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onTestDelays: () -> Unit,
@@ -145,16 +153,28 @@ fun HomeScreen(
     val settings = stored.settings
     val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 96.dp else 24.dp
 
+    val initialHeader = remember(runtimeFlow) {
+        val v = runtimeFlow.value
+        HomeHeaderSlice(v.connectionState, v.activeNodeId, v.activeProxyName, v.connectedSinceEpochSec)
+    }
     val headerSlice by remember(runtimeFlow) {
-        runtimeFlow.map { Triple(it.connectionState, it.activeProxyName, it.connectedSinceEpochSec) }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = Triple(ConnectionState.Disconnected, "", 0L))
+        runtimeFlow.map {
+            HomeHeaderSlice(it.connectionState, it.activeNodeId, it.activeProxyName, it.connectedSinceEpochSec)
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialHeader)
 
-    val connState = headerSlice.first
-    val activeProxyName = headerSlice.second
-    val connectedSinceEpochSec = headerSlice.third
+    val connState = headerSlice.connectionState
+    val activeNodeId = headerSlice.activeNodeId
+    val activeProxyName = headerSlice.activeProxyName
+    val connectedSinceEpochSec = headerSlice.connectedSinceEpochSec
+
+    val resolvedLiveNodeId = remember(connState, activeNodeId, activeProxyName, nodeIdToProxyName) {
+        if (connState != ConnectionState.Connected) null
+        else activeNodeId ?: nodeIdToProxyName.entries.firstOrNull { it.value == activeProxyName }?.key
+    }
 
     val activeNode: ServerNode? = stored.nodes.firstOrNull {
-        connState == ConnectionState.Connected && it.name == activeProxyName
+        resolvedLiveNodeId != null && it.id == resolvedLiveNodeId
     } ?: stored.nodes.firstOrNull { it.id == settings.selectedServerId }
         ?: stored.nodes.firstOrNull()
 
@@ -173,7 +193,7 @@ fun HomeScreen(
     val statusText = when (connState) {
         ConnectionState.Disconnected -> "Отключено"
         ConnectionState.Connecting -> "Подключение..."
-        ConnectionState.Connected -> "Подключено · TUN Mode"
+        ConnectionState.Connected -> "Подключено · Туннель"
         ConnectionState.Disconnecting -> "Отключение..."
         is ConnectionState.Error -> "Ошибка подключения"
     }
@@ -196,8 +216,9 @@ fun HomeScreen(
     }
 
     var breathPhase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(lifecycleOwner, isConnected) {
-        if (!isConnected) {
+    val animateBreath = isConnected && settings.graphicsQuality != GraphicsQuality.LITE
+    LaunchedEffect(lifecycleOwner, animateBreath) {
+        if (!animateBreath) {
             breathPhase = 0f
             return@LaunchedEffect
         }
@@ -723,6 +744,57 @@ fun HomeScreen(
                 }
             }
 
+            AnimatedVisibility(
+                visible = settingsChangedWhileConnected && isConnected,
+                enter = expandVertically(AstatMotion.spatialDefault()) + fadeIn(AstatMotion.effectsFast()),
+                exit = shrinkVertically(AstatMotion.spatialFast()) + fadeOut(tween(110)),
+            ) {
+                FrostedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    radius = 20.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Настройки изменены",
+                                fontFamily = GolosFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = colors.warn,
+                            )
+                            Text(
+                                text = "Переподключите туннель, чтобы применить изменения",
+                                fontFamily = GolosFamily,
+                                fontSize = 11.5.sp,
+                                color = colors.text2,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.accent)
+                                .bounceClickable(scaleTarget = 0.95f, hapticKind = HapticKind.TAP, onClick = onReconnect)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "Переподключить",
+                                fontFamily = GolosFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                color = colors.onAccent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (widthClass == AstatWidthClass.COMPACT) {
                 heroCard(Modifier.fillMaxWidth())
                 switchesCard(Modifier.fillMaxWidth())
@@ -809,9 +881,16 @@ private fun SpeedStripCell(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val initialStats = remember(runtimeFlow) {
+        val v = runtimeFlow.value
+        Triple(v.downloadBps, v.uploadBps, v.appTrafficRows.size)
+    }
     val statsSlice by remember(runtimeFlow) {
         runtimeFlow.map { Triple(it.downloadBps, it.uploadBps, it.appTrafficRows.size) }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = Triple(0L, 0L, 0))
+    }.collectAsStateWithLifecycle(initialValue = initialStats)
+    val isConnected by remember(runtimeFlow) {
+        runtimeFlow.map { it.connectionState == ConnectionState.Connected }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = runtimeFlow.value.connectionState == ConnectionState.Connected)
     val smoothDown by animateFloatAsState(
         targetValue = statsSlice.first.toFloat(),
         animationSpec = tween(250),
@@ -822,10 +901,22 @@ private fun SpeedStripCell(
         animationSpec = tween(250),
         label = "home_up",
     )
-    val history = remember { ArrayDeque<Float>(24).apply { repeat(24) { add(0f) } } }
+    val history = remember { FloatArray(24) }
+    var historyVersion by remember { mutableIntStateOf(0) }
+    fun pushSample(sample: Float) {
+        System.arraycopy(history, 1, history, 0, history.size - 1)
+        history[history.size - 1] = sample
+        historyVersion++
+    }
     LaunchedEffect(statsSlice.first) {
-        if (history.size >= 24) history.removeFirst()
-        history.addLast(statsSlice.first.toFloat())
+        pushSample(statsSlice.first.toFloat())
+    }
+    LaunchedEffect(isConnected) {
+        if (!isConnected) return@LaunchedEffect
+        while (true) {
+            delay(1500L)
+            pushSample(runtimeFlow.value.downloadBps.toFloat())
+        }
     }
     val sparkPath = remember { Path() }
     val fillPath = remember { Path() }
@@ -894,12 +985,17 @@ private fun SpeedStripCell(
                 .clip(RoundedCornerShape(8.dp))
                 .background(colors.input),
         ) {
-            val pts = history.toList()
-            val maxV = (pts.maxOrNull() ?: 0f).coerceAtLeast(64f * 1024f)
-            val stepX = size.width / (pts.size - 1).coerceAtLeast(1)
+            @Suppress("UNUSED_VARIABLE")
+            val versionTick = historyVersion
+            var maxV = 64f * 1024f
+            for (i in history.indices) {
+                if (history[i] > maxV) maxV = history[i]
+            }
+            val stepX = size.width / (history.size - 1).coerceAtLeast(1)
             sparkPath.reset()
             fillPath.reset()
-            pts.forEachIndexed { idx, v ->
+            for (idx in history.indices) {
+                val v = history[idx]
                 val x = idx * stepX
                 val norm = kotlin.math.sqrt((v / maxV).coerceIn(0f, 1f))
                 val y = size.height - 3f - norm * (size.height - 7f)
@@ -939,9 +1035,10 @@ private fun DelayStripCell(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
+    val initialDelay = remember(runtimeFlow) { runtimeFlow.value.activeDelayMs }
     val runtimeDelay by remember(runtimeFlow) {
         runtimeFlow.map { it.activeDelayMs }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null)
+    }.collectAsStateWithLifecycle(initialValue = initialDelay)
     val activeDelay = runtimeDelay ?: fallbackDelayMs
 
     Column(
@@ -996,3 +1093,10 @@ private fun DelayStripCell(
         }
     }
 }
+
+private data class HomeHeaderSlice(
+    val connectionState: ConnectionState,
+    val activeNodeId: String?,
+    val activeProxyName: String,
+    val connectedSinceEpochSec: Long?,
+)

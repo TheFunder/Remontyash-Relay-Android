@@ -18,6 +18,33 @@ data class HumanizedError(
 
 object ErrorHumanizer {
     private val HTTP_CODE_REGEX = Regex("""\bHTTP\s*(\d{3})\b""", RegexOption.IGNORE_CASE)
+    private val NODE_WORD_REGEX = Regex(
+        """(?<!\p{L})(узел|узла|узлу|узлом|узле|узлы|узлов|узлам|узлами|узлах)(?!\p{L})""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun replaceNodeForms(text: String): String =
+        NODE_WORD_REGEX.replace(text) { m ->
+            val raw = m.value
+            val mapped = when (raw.lowercase()) {
+                "узел" -> "сервер"
+                "узла" -> "сервера"
+                "узлу" -> "серверу"
+                "узлом" -> "сервером"
+                "узле" -> "сервере"
+                "узлы" -> "серверы"
+                "узлов" -> "серверов"
+                "узлам" -> "серверам"
+                "узлами" -> "серверами"
+                "узлах" -> "серверах"
+                else -> "сервер"
+            }
+            if (raw.firstOrNull()?.isUpperCase() == true) {
+                mapped.replaceFirstChar { it.titlecase() }
+            } else {
+                mapped
+            }
+        }
 
     fun humanize(raw: String?): HumanizedError {
         val text = raw?.trim().orEmpty()
@@ -99,7 +126,7 @@ object ErrorHumanizer {
             )
 
             lower.contains("валидные серверы не найдены") ||
-                lower.contains("валидные узлы не найдены") ||
+                NODE_WORD_REGEX.containsMatchIn(lower) && lower.contains("не найден") ||
                 lower.contains("не найдены") ||
                 lower.contains("подписк") && lower.contains("пуст") -> HumanizedError(
                 title = "Подписка не содержит серверов",
@@ -123,7 +150,7 @@ object ErrorHumanizer {
 
             else -> HumanizedError(
                 title = "Не удалось выполнить операцию",
-                message = text.replace("узел", "сервер", ignoreCase = true),
+                message = replaceNodeForms(text),
                 kind = ErrorKind.GENERIC,
             )
         }

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,8 +26,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -37,12 +41,16 @@ import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -50,6 +58,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +104,22 @@ import com.remontyash.relay.vpn.RelayRuntimeState
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class ServerSortMode(val label: String) {
+    PING("Пинг"),
+    NAME("Имя"),
+    PROTOCOL("Протокол"),
+}
+
+private data class ServerConnSlice(
+    val connectionState: ConnectionState,
+    val activeNodeId: String?,
+    val activeProxyName: String,
+)
 
 @Composable
 fun ServersScreen(
@@ -101,6 +127,8 @@ fun ServersScreen(
     runtimeFlow: StateFlow<RelayRuntimeState>,
     updatingSubs: Boolean,
     testingDelays: Boolean,
+    compactList: Boolean = stored.settings.compactServerList,
+    nodeIdToProxyName: Map<String, String> = emptyMap(),
     onSelectServer: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onDeleteServer: (String) -> Unit,
@@ -110,6 +138,8 @@ fun ServersScreen(
     onRefreshAllSubs: () -> Unit,
     onDeleteSub: (String) -> Unit,
     onTestAllDelays: () -> Unit,
+    onToggleCompactList: (Boolean) -> Unit = {},
+    onConnectFastest: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
@@ -118,15 +148,35 @@ fun ServersScreen(
     val columns = if (widthClass == AstatWidthClass.COMPACT) 1 else 2
     val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 108.dp else 24.dp
 
+    val initialConn = remember(runtimeFlow) {
+        val v = runtimeFlow.value
+        ServerConnSlice(v.connectionState, v.activeNodeId, v.activeProxyName)
+    }
     val runtimeConn by remember(runtimeFlow) {
-        runtimeFlow.map { it.connectionState to it.activeProxyName }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = ConnectionState.Disconnected to "")
-    var search by remember { mutableStateOf("") }
-    var activeGroup by remember { mutableStateOf("Все") }
-    var showAddDialog by remember { mutableStateOf(false) }
+        runtimeFlow.map { ServerConnSlice(it.connectionState, it.activeNodeId, it.activeProxyName) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialConn)
+
+    val liveNodeId = remember(runtimeConn, nodeIdToProxyName) {
+        if (runtimeConn.connectionState != ConnectionState.Connected) null
+        else runtimeConn.activeNodeId ?: nodeIdToProxyName.entries.firstOrNull { it.value == runtimeConn.activeProxyName }?.key
+    }
+
+    var search by rememberSaveable { mutableStateOf("") }
+    var activeGroup by rememberSaveable { mutableStateOf("Все") }
+    var sortModeName by rememberSaveable { mutableStateOf(ServerSortMode.PING.name) }
+    val sortMode = remember(sortModeName) {
+        runCatching { ServerSortMode.valueOf(sortModeName) }.getOrDefault(ServerSortMode.PING)
+    }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteSub by remember { mutableStateOf<Subscription?>(null) }
+    var pendingDeleteNode by remember { mutableStateOf<ServerNode?>(null) }
 
     val favIds = remember(stored.settings.favoriteServerIds) {
         stored.settings.favoriteServerIds.toSet()
+    }
+
+    val fastestNode = remember(stored.nodes) {
+        stored.nodes.filter { (it.delayMs ?: 0) > 0 }.minByOrNull { it.delayMs ?: Int.MAX_VALUE }
     }
 
     val groups = remember(stored.nodes, favIds) {
@@ -140,8 +190,8 @@ fun ServersScreen(
     val safeGroup = if (activeGroup in groups) activeGroup else "Все"
     val query = search.trim().lowercase()
 
-    val filtered = remember(stored.nodes, safeGroup, query, favIds) {
-        stored.nodes.filter { node ->
+    val filtered = remember(stored.nodes, safeGroup, query, favIds, sortMode) {
+        val base = stored.nodes.filter { node ->
             val groupOk = when (safeGroup) {
                 "Все" -> true
                 "Избранное" -> node.id in favIds
@@ -155,6 +205,21 @@ fun ServersScreen(
                 node.server.lowercase().contains(query) ||
                 Formatters.protocolChip(node).lowercase().contains(query) ||
                 node.group.lowercase().contains(query)
+        }
+        when (sortMode) {
+            ServerSortMode.PING -> base.sortedWith(
+                compareBy<ServerNode> { node ->
+                    val d = node.delayMs
+                    if (d != null && d > 0) d else Int.MAX_VALUE
+                }.thenBy { Formatters.cleanNodeName(it.name, it.countryCode).lowercase() },
+            )
+            ServerSortMode.NAME -> base.sortedBy {
+                Formatters.cleanNodeName(it.name, it.countryCode).lowercase()
+            }
+            ServerSortMode.PROTOCOL -> base.sortedWith(
+                compareBy<ServerNode> { Formatters.protocolChip(it) }
+                    .thenBy { Formatters.cleanNodeName(it.name, it.countryCode).lowercase() },
+            )
         }
     }
 
@@ -197,7 +262,9 @@ fun ServersScreen(
                         )
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SmallGlassAction(
@@ -216,6 +283,13 @@ fun ServersScreen(
                                 onClick = onRefreshAllSubs,
                             )
                         }
+                        SmallGlassAction(
+                            icon = if (compactList) Icons.Default.ViewAgenda else Icons.Default.ViewStream,
+                            label = if (compactList) "Компактно" else "Удобно",
+                            busy = false,
+                            enabled = true,
+                            onClick = { onToggleCompactList(!compactList) },
+                        )
                         SmallAccentAction(
                             icon = Icons.Default.Add,
                             label = "Добавить",
@@ -236,7 +310,7 @@ fun ServersScreen(
                                     sub = sub,
                                     updating = updatingSubs,
                                     onRefresh = { onRefreshSub(sub.id) },
-                                    onDelete = { onDeleteSub(sub.id) },
+                                    onDelete = { pendingDeleteSub = sub },
                                 )
                             }
                         }
@@ -282,6 +356,52 @@ fun ServersScreen(
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FrostedPillSwitch(
+                            options = ServerSortMode.entries.map { it to it.label },
+                            selected = sortMode,
+                            onSelect = { sortModeName = it.name },
+                        )
+                        if (fastestNode != null) {
+                            val shape = RoundedCornerShape(12.dp)
+                            Row(
+                                modifier = Modifier
+                                    .clip(shape)
+                                    .background(colors.accentSoft)
+                                    .border(0.75.dp, colors.accent.copy(alpha = 0.35f), shape)
+                                    .bounceClickable(scaleTarget = 0.96f, hapticKind = HapticKind.TAP) {
+                                        onConnectFastest()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "Самый быстрый · ${fastestNode.delayMs} ms",
+                                    fontFamily = GolosFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp,
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
 
                     if (groups.size > 1) {
                         Spacer(Modifier.height(10.dp))
@@ -341,8 +461,7 @@ fun ServersScreen(
             } else {
                 items(filtered, key = { it.id }) { node ->
                     val isSelected = stored.settings.selectedServerId == node.id
-                    val isConnectedHere = runtimeConn.first == ConnectionState.Connected &&
-                        runtimeConn.second == node.name
+                    val isConnectedHere = liveNodeId != null && liveNodeId == node.id
                     val isFav = node.id in favIds
                     ServerNodeRow(
                         node = node,
@@ -350,6 +469,7 @@ fun ServersScreen(
                         connectedHere = isConnectedHere,
                         favorite = isFav,
                         testing = testingDelays,
+                        compact = compactList,
                         modifier = Modifier.animateItem(
                             fadeInSpec = AstatMotion.effectsDefault(),
                             placementSpec = AstatMotion.spatialDefault(),
@@ -357,7 +477,7 @@ fun ServersScreen(
                         ),
                         onClick = { onSelectServer(node.id) },
                         onToggleFav = { onToggleFavorite(node.id) },
-                        onDelete = { onDeleteServer(node.id) },
+                        onDelete = { pendingDeleteNode = node },
                     )
                 }
             }
@@ -376,6 +496,48 @@ fun ServersScreen(
             },
             onDismiss = { showAddDialog = false },
         )
+    }
+
+    pendingDeleteSub?.let { sub ->
+        ConfirmDeleteDialog(
+            title = "Удалить подписку?",
+            message = "Подписка «${sub.name.ifBlank { "Подписка" }}» и все связанные с ней серверы (${sub.nodeCount}) будут удалены.",
+            onConfirm = {
+                onDeleteSub(sub.id)
+                pendingDeleteSub = null
+            },
+            onDismiss = { pendingDeleteSub = null },
+        )
+    }
+
+    pendingDeleteNode?.let { node ->
+        ConfirmDeleteDialog(
+            title = "Удалить сервер?",
+            message = "Сервер «${Formatters.cleanNodeName(node.name, node.countryCode)}» будет удалён из списка.",
+            onConfirm = {
+                onDeleteServer(node.id)
+                pendingDeleteNode = null
+            },
+            onDismiss = { pendingDeleteNode = null },
+        )
+    }
+}
+
+private fun formatExpiryBadge(expireTs: Long?): Pair<String, Int>? {
+    if (expireTs == null || expireTs <= 0L) return null
+    val epochMs = if (expireTs > 1_000_000_000_000L) expireTs else expireTs * 1000L
+    val nowMs = System.currentTimeMillis()
+    val diffDays = ((epochMs - nowMs) / 86_400_000L).toInt()
+    return when {
+        epochMs <= nowMs -> "Истекла" to 2
+        diffDays <= 7 -> {
+            val label = if (diffDays == 0) "Истекает сегодня" else "Осталось ${diffDays}д"
+            label to 1
+        }
+        else -> {
+            val formatted = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(epochMs))
+            "До $formatted" to 0
+        }
     }
 }
 
@@ -406,6 +568,32 @@ private fun SubscriptionItemRow(
                     )
                     if (sub.isMikanPanel) {
                         FrostedChip(text = "Mikan", accented = true)
+                    }
+                    val expiry = remember(sub.expireTs) { formatExpiryBadge(sub.expireTs) }
+                    if (expiry != null) {
+                        val (label, severity) = expiry
+                        val expColor = when (severity) {
+                            2 -> colors.danger
+                            1 -> colors.warn
+                            else -> colors.text2
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(expColor.copy(alpha = 0.14f))
+                                .border(0.75.dp, expColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = MonoFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = expColor,
+                                maxLines = 1,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                        }
                     }
                 }
                 if (errInfo != null) {
@@ -483,6 +671,7 @@ private fun ServerNodeRow(
     connectedHere: Boolean,
     favorite: Boolean,
     testing: Boolean,
+    compact: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onToggleFav: () -> Unit,
@@ -499,19 +688,23 @@ private fun ServerNodeRow(
 
     FrostedNested(
         modifier = modifier,
-        radius = 20.dp,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        radius = if (compact) 15.dp else 20.dp,
+        contentPadding = if (compact) {
+            PaddingValues(horizontal = 11.dp, vertical = 7.dp)
+        } else {
+            PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        },
         selected = selected,
         onClick = onClick,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
         ) {
             Text(
                 text = Formatters.countryFlagEmoji(node.countryCode),
-                fontSize = 24.sp,
+                fontSize = if (compact) 19.sp else 24.sp,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -519,7 +712,7 @@ private fun ServerNodeRow(
                         text = Formatters.cleanNodeName(node.name, node.countryCode),
                         fontFamily = GolosFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
+                        fontSize = if (compact) 12.5.sp else 13.5.sp,
                         color = colors.text1,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -528,18 +721,55 @@ private fun ServerNodeRow(
                     if (connectedHere) {
                         FrostedChip(text = "LIVE", accented = true)
                     }
+                    if (node.insecure) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.warn.copy(alpha = 0.16f))
+                                .border(0.75.dp, colors.warn.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = "Небезопасный TLS",
+                                tint = colors.warn,
+                                modifier = Modifier.size(10.dp),
+                            )
+                            Text(
+                                text = "TLS",
+                                fontFamily = MonoFamily,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.warn,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FrostedChip(text = Formatters.protocolChip(node))
+                if (!compact) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FrostedChip(text = Formatters.protocolChip(node))
+                        Text(
+                            text = "${node.server}:${node.port}",
+                            fontFamily = MonoFamily,
+                            fontSize = 10.5.sp,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                } else {
                     Text(
-                        text = "${node.server}:${node.port}",
+                        text = Formatters.protocolChip(node),
                         fontFamily = MonoFamily,
-                        fontSize = 10.5.sp,
+                        fontSize = 9.5.sp,
                         color = colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }
@@ -653,19 +883,14 @@ private fun SmallAccentAction(
 }
 
 @Composable
-private fun AddImportDialog(
-    onAddSubscription: (String, String) -> Unit,
-    onImportRaw: (String) -> Unit,
+private fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalRelayColors.current
     val haptics = LocalAstatHaptics.current
-    val clipboard = LocalClipboardManager.current
-    var mode by remember { mutableStateOf(0) }
-    var subName by remember { mutableStateOf("") }
-    var subUrl by remember { mutableStateOf("") }
-    var rawText by remember { mutableStateOf("") }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -678,7 +903,86 @@ private fun AddImportDialog(
             contentAlignment = Alignment.Center,
         ) {
             FrostedCard(
-                modifier = Modifier.widthIn(max = 540.dp),
+                modifier = Modifier.widthIn(max = 420.dp),
+                radius = 24.dp,
+                isModal = true,
+                contentPadding = PaddingValues(18.dp),
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = UnboundedFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    color = colors.text1,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    fontFamily = GolosFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = colors.text2,
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Отмена", fontFamily = GolosFamily, color = colors.text1)
+                    }
+                    Button(
+                        onClick = {
+                            haptics.tap()
+                            onConfirm()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = Color.White),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Удалить", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddImportDialog(
+    onAddSubscription: (String, String) -> Unit,
+    onImportRaw: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    val haptics = LocalAstatHaptics.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var mode by rememberSaveable { mutableStateOf(0) }
+    var subName by rememberSaveable { mutableStateOf("") }
+    var subUrl by rememberSaveable { mutableStateOf("") }
+    var rawText by rememberSaveable { mutableStateOf("") }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .imePadding()
+                .padding(18.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            FrostedCard(
+                modifier = Modifier
+                    .widthIn(max = 540.dp)
+                    .heightIn(max = 620.dp),
                 radius = 24.dp,
                 isModal = true,
                 contentPadding = PaddingValues(18.dp),
@@ -700,91 +1004,105 @@ private fun AddImportDialog(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-                FrostedPillSwitch(
-                    options = listOf(0 to "Подписка URL", 1 to "URI / YAML / JSON / Base64"),
-                    selected = mode,
-                    onSelect = { mode = it },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(14.dp))
-
-                val tfColors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colors.input,
-                    unfocusedContainerColor = colors.input,
-                    focusedBorderColor = colors.accent,
-                    unfocusedBorderColor = colors.glassBorder,
-                    focusedTextColor = colors.text1,
-                    unfocusedTextColor = colors.text1,
-                )
-
-                if (mode == 0) {
-                    OutlinedTextField(
-                        value = subName,
-                        onValueChange = { subName = it },
-                        singleLine = true,
-                        label = { Text("Название (необязательно)", fontFamily = GolosFamily, fontSize = 12.sp) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = tfColors,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = subUrl,
-                        onValueChange = { subUrl = it },
-                        singleLine = true,
-                        label = { Text("Ссылка подписки (https://...)", fontFamily = GolosFamily, fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Default.Link, contentDescription = null, tint = colors.textMuted) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = tfColors,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = rawText,
-                        onValueChange = { rawText = it },
-                        minLines = 4,
-                        maxLines = 8,
-                        label = { Text("vless://, hy2://, trojan://, ss://, tuic://, wg://, YAML, JSON", fontFamily = GolosFamily, fontSize = 11.5.sp) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = tfColors,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                 ) {
-                    Button(
-                        onClick = {
-                            haptics.tap()
-                            val clip = clipboard.getText()?.text.orEmpty()
-                            if (clip.isNotBlank()) {
-                                if (mode == 0) subUrl = clip.trim() else rawText = clip
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Буфер", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(10.dp))
+                    FrostedPillSwitch(
+                        options = listOf(0 to "Подписка URL", 1 to "URI / YAML / JSON / Base64"),
+                        selected = mode,
+                        onSelect = { mode = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(14.dp))
+
+                    val tfColors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.input,
+                        unfocusedContainerColor = colors.input,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.glassBorder,
+                        focusedTextColor = colors.text1,
+                        unfocusedTextColor = colors.text1,
+                    )
+
+                    if (mode == 0) {
+                        OutlinedTextField(
+                            value = subName,
+                            onValueChange = { subName = it },
+                            singleLine = true,
+                            label = { Text("Название (необязательно)", fontFamily = GolosFamily, fontSize = 12.sp) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = subUrl,
+                            onValueChange = { subUrl = it },
+                            singleLine = true,
+                            label = { Text("Ссылка подписки (https://...)", fontFamily = GolosFamily, fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Default.Link, contentDescription = null, tint = colors.textMuted) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = rawText,
+                            onValueChange = { rawText = it },
+                            minLines = 4,
+                            maxLines = 8,
+                            label = { Text("vless://, hy2://, trojan://, ss://, tuic://, wg://, YAML, JSON", fontFamily = GolosFamily, fontSize = 11.5.sp) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
-                    Button(
-                        onClick = {
-                            haptics.tap()
-                            if (mode == 0) onAddSubscription(subName, subUrl)
-                            else onImportRaw(rawText)
-                        },
-                        enabled = if (mode == 0) subUrl.isNotBlank() else rawText.isNotBlank(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                        modifier = Modifier.weight(1.3f),
+
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(if (mode == 0) "Подключить" else "Импортировать", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = {
+                                haptics.tap()
+                                scope.launch {
+                                    val clip = clipboard.getClipEntry()
+                                        ?.clipData
+                                        ?.takeIf { it.itemCount > 0 }
+                                        ?.getItemAt(0)
+                                        ?.text
+                                        ?.toString()
+                                        .orEmpty()
+                                    if (clip.isNotBlank()) {
+                                        if (mode == 0) subUrl = clip.trim() else rawText = clip
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Буфер", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = {
+                                haptics.tap()
+                                if (mode == 0) onAddSubscription(subName, subUrl)
+                                else onImportRaw(rawText)
+                            },
+                            enabled = if (mode == 0) subUrl.isNotBlank() else rawText.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                            modifier = Modifier.weight(1.3f),
+                        ) {
+                            Text(if (mode == 0) "Подключить" else "Импортировать", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

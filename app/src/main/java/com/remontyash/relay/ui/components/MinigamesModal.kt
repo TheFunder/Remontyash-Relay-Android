@@ -1107,26 +1107,33 @@ private fun SnakeGame(
                 .padding(6.dp),
         ) {
             val head = snake.first()
-            val bodySet = snake.toSet()
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val bodySet = remember(snake) { snake.toSet() }
+            val cellIdleColor = Color.White.copy(alpha = 0.045f)
+            val headColor = colors.accentDot
+            val bodyColor = colors.accent
+            val foodColor = colors.warn
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                val gapPx = 2.dp.toPx()
+                val cellW = (size.width - gapPx * (gridSize - 1)) / gridSize
+                val cellH = (size.height - gapPx * (gridSize - 1)) / gridSize
+                val corner = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                val cellSize = androidx.compose.ui.geometry.Size(cellW, cellH)
                 for (y in 0 until gridSize) {
-                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        for (x in 0 until gridSize) {
-                            val pt = x to y
-                            val bg = when {
-                                pt == head -> colors.accentDot
-                                pt in bodySet -> colors.accent
-                                pt == food -> colors.warn
-                                else -> Color.White.copy(alpha = 0.04f)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(bg)
-                            )
+                    val top = y * (cellH + gapPx)
+                    for (x in 0 until gridSize) {
+                        val pt = x to y
+                        val bg = when {
+                            pt == head -> headColor
+                            pt in bodySet -> bodyColor
+                            pt == food -> foodColor
+                            else -> cellIdleColor
                         }
+                        drawRoundRect(
+                            color = bg,
+                            topLeft = androidx.compose.ui.geometry.Offset(x * (cellW + gapPx), top),
+                            size = cellSize,
+                            cornerRadius = corner,
+                        )
                     }
                 }
             }

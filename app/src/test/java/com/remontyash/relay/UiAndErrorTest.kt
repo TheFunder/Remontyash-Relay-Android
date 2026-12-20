@@ -57,5 +57,12 @@ class UiAndErrorTest {
         val emptySub = ErrorHumanizer.humanize("Подписка загружена, но валидные узлы не найдены")
         assertEquals(ErrorKind.SUBSCRIPTION, emptySub.kind)
         assertFalse(emptySub.message.contains("узл", ignoreCase = true))
+
+        val generic = ErrorHumanizer.humanize("Узел недоступен; проверка узла, узлу, узлом, узле, узлы, узлов, узлам, узлами, узлах")
+        assertFalse(generic.message.contains("узел", ignoreCase = true))
+        assertFalse(generic.message.contains("узл", ignoreCase = true))
+        assertTrue(generic.message.startsWith("Сервер "))
+        assertTrue(generic.message.contains("сервера"))
+        assertTrue(generic.message.contains("серверах"))
     }
 }

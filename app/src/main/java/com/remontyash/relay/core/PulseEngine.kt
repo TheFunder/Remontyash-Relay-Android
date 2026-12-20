@@ -91,6 +91,8 @@ data class PulseState(
 )
 
 object PulseEngine {
+    private const val MAX_JSON_BODY_BYTES = 64 * 1024
+
     private val probeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(1500, TimeUnit.MILLISECONDS)
@@ -98,6 +100,7 @@ object PulseEngine {
             .writeTimeout(2000, TimeUnit.MILLISECONDS)
             .callTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -108,7 +111,42 @@ object PulseEngine {
             .writeTimeout(2500, TimeUnit.MILLISECONDS)
             .callTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(false)
             .build()
+    }
+
+    private fun readBodyCapped(resp: Response, maxBytes: Int = MAX_JSON_BODY_BYTES): String {
+        val body = resp.body ?: return ""
+        val cl = body.contentLength()
+        if (cl > maxBytes) return ""
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        body.byteStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                val remain = maxBytes - total
+                if (remain <= 0) break
+                out.write(buf, 0, minOf(n, remain))
+                total += minOf(n, remain)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    internal fun isReachableHttpCode(code: Int): Boolean =
+        code in 200..399 || code == 401 || code == 405 || code == 429
+
+    internal fun sanitizeModeLabelForReport(label: String): String {
+        val trimmed = label.trim()
+        val idx = trimmed.indexOf('(')
+        val base = if (idx > 0 && trimmed.endsWith(")")) {
+            "${trimmed.substring(0, idx).trim()} (ASTAT)"
+        } else {
+            trimmed
+        }
+        return LogSanitizer.redact(base, maskPublicIps = true)
     }
 
     private suspend fun OkHttpClient.executeCancellable(request: Request): Response =
@@ -173,7 +211,7 @@ object PulseEngine {
                 .build()
             probeClient.executeCancellable(req).use { resp ->
                 if (resp.isSuccessful) {
-                    val obj = JSONObject(resp.body?.string().orEmpty())
+                    val obj = JSONObject(readBodyCapped(resp).ifEmpty { "{}" })
                     val cc = obj.optString("country_code").trim().uppercase(Locale.ROOT).ifBlank { null }
                     val conn = obj.optJSONObject("connection")
                     val ispRaw = (conn?.optString("isp")?.ifBlank { null }
@@ -194,7 +232,7 @@ object PulseEngine {
                 .build()
             probeClient.executeCancellable(req).use { resp ->
                 if (resp.isSuccessful) {
-                    val obj = JSONObject(resp.body?.string().orEmpty())
+                    val obj = JSONObject(readBodyCapped(resp).ifEmpty { "{}" })
                     val cc = obj.optString("country_code").trim().uppercase(Locale.ROOT).ifBlank { null }
                     val ispRaw = (obj.optString("isp").ifBlank { null }
                         ?: obj.optString("organization").ifBlank { null })
@@ -233,7 +271,7 @@ object PulseEngine {
             val start = System.nanoTime()
             val ok = try {
                 val req = Request.Builder().url(url).head().build()
-                probeClient.executeCancellable(req).use { it.code < 500 }
+                probeClient.executeCancellable(req).use { it.code in 200..399 || it.code == 405 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
@@ -357,9 +395,13 @@ object PulseEngine {
     private suspend fun checkHttpService(id: String, label: String, cat: String, url: String): ServiceCheck {
         val start = System.nanoTime()
         return try {
-            val req = Request.Builder().url(url).get().build()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
+                .get()
+                .build()
             probeClient.executeCancellable(req).use { resp ->
-                val ok = resp.code < 500
+                val ok = isReachableHttpCode(resp.code)
                 val ms = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
                 ServiceCheck(
                     id = id,
@@ -570,10 +612,11 @@ object PulseEngine {
         val pingTxt = pingDeltaMs?.let { ", пинг ${if (it >= 0) "+$it" else "$it"} ms" }.orEmpty()
         val summary = String.format(Locale.US, "%s (%.1f/10): Global %d/%d, RU %d/%d%s%s.", grade, score, globalOk, globalTotal, ruOk, ruTotal, speedTxt, pingTxt)
 
+        val safeModeLabel = sanitizeModeLabelForReport(active.modeLabel)
         val rawReport = buildString {
             appendLine("ASTAT Pulse v${AppBrand.RELEASE_VERSION} — Обезличенный диагностический отчёт")
             appendLine(String.format(Locale.US, "Оценка канала: %.1f/10 (%s)", score, grade))
-            appendLine("Активный режим: ${active.modeLabel}")
+            appendLine("Активный режим: $safeModeLabel")
             if (baseline != null) {
                 appendLine(
                     "До (Прямой | ${baseline.countryCode ?: "??"}): Download ${baseline.downloadMbps ?: "—"} Mbps | " +
@@ -582,7 +625,7 @@ object PulseEngine {
                 )
             }
             appendLine(
-                "После (${active.modeLabel}): Download ${active.downloadMbps ?: "—"} Mbps | " +
+                "После ($safeModeLabel): Download ${active.downloadMbps ?: "—"} Mbps | " +
                     "Upload ${active.uploadMbps ?: "—"} Mbps | Ping ${active.pingMs ?: "—"} ms | " +
                     "Jitter ${active.jitterMs ?: "—"} ms | Loss ${active.packetLossPct}%"
             )

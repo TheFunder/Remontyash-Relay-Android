@@ -6,27 +6,30 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.kr328.clash.core.CitrusEngine
+import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.core.CitrusConfigBuilder
 import com.remontyash.relay.core.PulseEngine
 import com.remontyash.relay.core.PulseStage
 import com.remontyash.relay.core.PulseState
 import com.remontyash.relay.core.SubscriptionParser
 import com.remontyash.relay.data.AppSettings
+import com.remontyash.relay.data.BackdropPreset
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.GeoDatabaseStatus
 import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.InstalledAppInfo
 import com.remontyash.relay.data.MinigameRecords
+import com.remontyash.relay.data.RelayRepository
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.ServerNode
 import com.remontyash.relay.data.SplitTunnelMode
 import com.remontyash.relay.data.StoredRelayState
 import com.remontyash.relay.data.Subscription
 import com.remontyash.relay.data.TunStackMode
-import com.remontyash.relay.data.RelayRepository
 import com.remontyash.relay.vpn.GeoDatabaseManager
 import com.remontyash.relay.vpn.RelayRuntimeState
 import com.remontyash.relay.vpn.RelayVpnService
@@ -42,7 +45,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -52,7 +54,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import java.util.concurrent.atomic.AtomicReference
 
 class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = RelayRepository(application)
@@ -70,7 +73,17 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         .map { it.connectionState }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, RelayVpnService.runtimeState.value.connectionState)
+    val activeNodeId: StateFlow<String?> = RelayVpnService.runtimeState
+        .map { it.activeNodeId }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, RelayVpnService.runtimeState.value.activeNodeId)
     val logs = RelayVpnService.logs
+
+    private val _nodeIdToProxyName = MutableStateFlow<Map<String, String>>(emptyMap())
+    val nodeIdToProxyName: StateFlow<Map<String, String>> = _nodeIdToProxyName.asStateFlow()
+
+    private val _settingsChangedWhileConnected = MutableStateFlow(false)
+    val settingsChangedWhileConnected: StateFlow<Boolean> = _settingsChangedWhileConnected.asStateFlow()
 
     private val _updatingSubs = MutableStateFlow(false)
     val updatingSubs: StateFlow<Boolean> = _updatingSubs.asStateFlow()
@@ -100,18 +113,55 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private var subsJob: Job? = null
     private var geoJob: Job? = null
     private var pulseJob: Job? = null
+    private val activeSubCall = AtomicReference<Call?>(null)
 
-    val coreVersion: String by lazy { CitrusEngine.coreVersion() }
+    @Volatile
+    private var cachedCoreVersion: String = "Citrus"
+    val coreVersion: String
+        get() = cachedCoreVersion
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            cachedCoreVersion = runCatching { CitrusEngine.coreVersion() }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: "Citrus"
             val loaded = repo.loadState()
             _storedState.value = loaded
+            val persistedProxyMap = repo.readActiveProxyNodeMap()
+            if (persistedProxyMap.isNotEmpty()) {
+                RelayVpnService.updateProxyNodeMap(persistedProxyMap)
+                _nodeIdToProxyName.value = persistedProxyMap.entries.associate { (name, id) -> id to name }
+            }
             _stateLoaded.value = true
             GeoDatabaseManager.ensureBundledGeoDatabases(getApplication())
             _geoStatus.value = GeoDatabaseManager.getStatus(getApplication())
             loadInstalledApps()
         }
+
+        viewModelScope.launch {
+            connectionState.collect { cs ->
+                if (cs == ConnectionState.Disconnected) {
+                    _settingsChangedWhileConnected.value = false
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            activeNodeId.collect { liveId ->
+                if (liveId != null && runtimeState.value.connectionState == ConnectionState.Connected) {
+                    val cur = _storedState.value
+                    if (cur.settings.selectedServerId != liveId && cur.nodes.any { it.id == liveId }) {
+                        updateState(debounced = true) { st ->
+                            st.copy(settings = st.settings.copy(selectedServerId = liveId))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        activeSubCall.getAndSet(null)?.cancel()
+        super.onCleared()
     }
 
     fun clearBanner() {
@@ -178,8 +228,21 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         updateState(debounced) { it.copy(settings = transform(it.settings)) }
     }
 
+    private fun updateTunnelSetting(
+        debounced: Boolean = false,
+        transform: (AppSettings) -> AppSettings,
+    ) {
+        val before = _storedState.value.settings
+        val after = transform(before)
+        if (before == after) return
+        updateState(debounced) { it.copy(settings = after) }
+        if (isTunnelActive()) {
+            _settingsChangedWhileConnected.value = true
+        }
+    }
+
     fun setDarkMode(dark: Boolean) = updateSettings { it.copy(darkMode = dark) }
-    fun setBackdropPreset(preset: com.remontyash.relay.data.BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
+    fun setBackdropPreset(preset: BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
     fun setBackdropIntensity(intensity: Int) = updateSettings(debounced = true) {
         it.copy(backdropIntensity = intensity.coerceIn(35, 100))
     }
@@ -200,9 +263,51 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun markVersionSeen(version: String) = updateSettings { it.copy(lastSeenVersion = version) }
     fun setAutoConnect(enabled: Boolean) = updateSettings { it.copy(autoConnectOnLaunch = enabled) }
     fun setAutoPingFailover(enabled: Boolean) = updateSettings { it.copy(autoPingFailover = enabled) }
-    fun setIpv6Enabled(enabled: Boolean) = updateSettings { it.copy(ipv6Enabled = enabled) }
-    fun setBypassLan(enabled: Boolean) = updateSettings { it.copy(bypassLan = enabled) }
-    fun setTunStack(stack: TunStackMode) = updateSettings { it.copy(tunStack = stack) }
+    fun setCompactServerList(compact: Boolean) = updateSettings { it.copy(compactServerList = compact) }
+    fun setSendDeviceIdentity(enabled: Boolean) = updateSettings { it.copy(sendDeviceIdentity = enabled) }
+
+    fun setIpv6Enabled(enabled: Boolean) = updateTunnelSetting { it.copy(ipv6Enabled = enabled) }
+    fun setBypassLan(enabled: Boolean) = updateTunnelSetting { it.copy(bypassLan = enabled) }
+    fun setTunStack(stack: TunStackMode) = updateTunnelSetting { it.copy(tunStack = stack) }
+    fun setRejectInsecureTls(enabled: Boolean) = updateTunnelSetting { it.copy(rejectInsecureTls = enabled) }
+    fun setDnsPreset(preset: String) = updateTunnelSetting {
+        val allowed = setOf("yandex_doh", "cloudflare", "quad9", "adguard", "custom")
+        it.copy(dnsPreset = preset.lowercase().takeIf { p -> p in allowed } ?: "yandex_doh")
+    }
+    fun setCustomDnsUrl(url: String) = updateTunnelSetting(debounced = true) {
+        it.copy(customDnsUrl = url.trim())
+    }
+    fun setFakeIpEnabled(enabled: Boolean) = updateTunnelSetting { it.copy(fakeIpEnabled = enabled) }
+    fun setClientFingerprint(fingerprint: String) = updateTunnelSetting {
+        val allowed = setOf("", "chrome", "firefox", "safari", "random")
+        it.copy(clientFingerprint = fingerprint.lowercase().takeIf { f -> f in allowed } ?: "")
+    }
+    fun setAutoFastestEnabled(enabled: Boolean) = updateTunnelSetting { it.copy(autoFastestEnabled = enabled) }
+    fun setAdblockEnabled(enabled: Boolean) = updateTunnelSetting { it.copy(adblockEnabled = enabled) }
+
+    fun setCustomRules(rules: List<String>) = updateTunnelSetting {
+        val valid = rules.mapNotNull(CitrusConfigBuilder::validateCustomRule).distinct()
+        it.copy(customRules = valid)
+    }
+
+    fun addCustomRule(rawRule: String): Boolean {
+        val normalized = CitrusConfigBuilder.validateCustomRule(rawRule)
+        if (normalized == null) {
+            _bannerMessage.value = "Неверный формат правила. Пример: DOMAIN-SUFFIX,example.com,DIRECT"
+            return false
+        }
+        val existing = _storedState.value.settings.customRules
+        if (normalized in existing) {
+            _bannerMessage.value = "Такое правило уже добавлено"
+            return false
+        }
+        updateTunnelSetting { it.copy(customRules = it.customRules + normalized) }
+        return true
+    }
+
+    fun removeCustomRule(rule: String) {
+        updateTunnelSetting { it.copy(customRules = it.customRules - rule) }
+    }
 
     fun setRoutingMode(mode: RoutingMode) {
         updateSettings { it.copy(routingMode = mode) }
@@ -215,7 +320,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSplitTunnelPackage(packageName: String) {
-        updateSettings { s ->
+        updateTunnelSetting { s ->
             val current = s.splitTunnelPackages.toMutableSet()
             if (!current.add(packageName)) current.remove(packageName)
             s.copy(splitTunnelPackages = current.toList().sorted())
@@ -228,18 +333,46 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         if (runtimeState.value.connectionState == ConnectionState.Connected) {
             val snapshot = _storedState.value
             viewModelScope.launch(Dispatchers.IO) {
-                val built = CitrusConfigBuilder.buildConfig(
-                    selected = node,
-                    allNodes = snapshot.nodes,
-                    routing = snapshot.settings.routingMode,
-                    ipv6 = snapshot.settings.ipv6Enabled,
-                    bypassLan = snapshot.settings.bypassLan,
-                )
-                val proxyName = built.nodeIdToProxyName[node.id] ?: node.name
-                repo.writeActiveProfileConfig(built.yaml, proxyName)
-                val intent = RelayVpnService.buildSwitchProxyIntent(getApplication(), proxyName)
-                getApplication<Application>().startService(intent)
+                val built = try {
+                    buildConfigForState(node, snapshot)
+                } catch (e: Exception) {
+                    _bannerMessage.value = e.message ?: "Не удалось переключить сервер"
+                    return@launch
+                }
+                val proxyToNode = built.nodeIdToProxyName.entries.associate { (id, name) -> name to id }
+                RelayVpnService.updateProxyNodeMap(proxyToNode)
+                _nodeIdToProxyName.value = built.nodeIdToProxyName
+                val proxyName = built.nodeIdToProxyName[node.id] ?: built.selectedProxyName
+                repo.writeActiveProfileConfig(built.yaml, proxyName, proxyToNode)
+                val ctx = getApplication<Application>()
+                val intent = RelayVpnService.buildSwitchProxyIntent(ctx, proxyName)
+                runCatching { ctx.startService(intent) }.onFailure { err ->
+                    RelayVpnService.appendLog("ERROR", "Не удалось переключить сервер: ${err.message}")
+                    _bannerMessage.value = "Не удалось переключить сервер — переподключитесь"
+                }
             }
+        }
+    }
+
+    fun connectToFastest() {
+        val nodes = _storedState.value.nodes
+        if (nodes.isEmpty()) {
+            _bannerMessage.value = "Сначала добавьте сервер или подписку"
+            return
+        }
+        val best = nodes.filter { (it.delayMs ?: 0) > 0 }.minByOrNull { it.delayMs ?: Int.MAX_VALUE }
+            ?: nodes.firstOrNull { it.id == _storedState.value.settings.selectedServerId }
+            ?: nodes.first()
+        if (runtimeState.value.connectionState == ConnectionState.Connected) {
+            selectServer(best.id)
+        } else {
+            updateSettings { it.copy(selectedServerId = best.id) }
+            val prepareIntent = VpnService.prepare(getApplication())
+            if (prepareIntent != null) {
+                _pendingVpnPermission.value = prepareIntent
+                return
+            }
+            startVpnWithNode(best)
         }
     }
 
@@ -276,6 +409,14 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun addSubscription(nameInput: String, urlInput: String) {
         val url = urlInput.trim()
         if (url.isEmpty()) return
+        if (url.startsWith("http://", ignoreCase = true)) {
+            _bannerMessage.value = "Небезопасные ссылки http:// не поддерживаются — используйте https://"
+            return
+        }
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            _bannerMessage.value = "Ссылка подписки должна начинаться с https://"
+            return
+        }
         val subId = SubscriptionParser.stableId("sub", url)
         val initialName = nameInput.trim().ifEmpty { "Подписка" }
         val existing = _storedState.value.subscriptions.any { it.id == subId }
@@ -288,13 +429,21 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSubscription(subId: String) {
         val sub = _storedState.value.subscriptions.firstOrNull { it.id == subId } ?: return
+        activeSubCall.getAndSet(null)?.cancel()
         subsJob?.cancel()
         subsJob = viewModelScope.launch {
             val currentJob = coroutineContext[Job]
             _updatingSubs.value = true
             try {
+                val sendIdentity = _storedState.value.settings.sendDeviceIdentity
                 val result = withContext(Dispatchers.IO) {
-                    SubscriptionParser.fetchSubscription(sub.url, sub.name, getApplication())
+                    SubscriptionParser.fetchSubscription(
+                        url = sub.url,
+                        fallbackGroup = sub.name,
+                        context = getApplication(),
+                        sendDeviceIdentity = sendIdentity,
+                        callRef = activeSubCall,
+                    )
                 }
                 result.onSuccess { res ->
                     val updatedSub = sub.copy(
@@ -320,13 +469,17 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         val mergedSubNodes = newNodes.map { it.copy(delayMs = preservedDelayById[it.id]) }
                         val otherNodes = st.nodes.filterNot { it.subId == subId }
                         val combined = (otherNodes + mergedSubNodes).distinctBy { it.id }
+                        val combinedIds = combined.mapTo(HashSet()) { it.id }
                         val nextSelected = st.settings.selectedServerId
-                            ?.takeIf { sel -> combined.any { it.id == sel } }
+                            ?.takeIf { sel -> sel in combinedIds }
                             ?: combined.firstOrNull()?.id
                         st.copy(
                             subscriptions = st.subscriptions.map { if (it.id == subId) updatedSub else it },
                             nodes = combined,
-                            settings = st.settings.copy(selectedServerId = nextSelected),
+                            settings = st.settings.copy(
+                                selectedServerId = nextSelected,
+                                favoriteServerIds = st.settings.favoriteServerIds.filter { it in combinedIds },
+                            ),
                         )
                     }
                     _bannerMessage.value = "Подписка «${updatedSub.name}»: загружено серверов — ${res.nodes.size}"
@@ -348,14 +501,22 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAllSubscriptions() {
         val subs = _storedState.value.subscriptions
         if (subs.isEmpty()) return
+        activeSubCall.getAndSet(null)?.cancel()
         subsJob?.cancel()
         subsJob = viewModelScope.launch {
             val currentJob = coroutineContext[Job]
             _updatingSubs.value = true
             try {
                 for (sub in subs) {
+                    val sendIdentity = _storedState.value.settings.sendDeviceIdentity
                     val res = withContext(Dispatchers.IO) {
-                        SubscriptionParser.fetchSubscription(sub.url, sub.name, getApplication())
+                        SubscriptionParser.fetchSubscription(
+                            url = sub.url,
+                            fallbackGroup = sub.name,
+                            context = getApplication(),
+                            sendDeviceIdentity = sendIdentity,
+                            callRef = activeSubCall,
+                        )
                     }
                     res.onSuccess { fetched ->
                         val updatedSub = sub.copy(
@@ -381,13 +542,17 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                             val merged = newNodes.map { it.copy(delayMs = delays[it.id]) }
                             val others = st.nodes.filterNot { it.subId == sub.id }
                             val combined = (others + merged).distinctBy { it.id }
+                            val combinedIds = combined.mapTo(HashSet()) { it.id }
                             val nextSelected = st.settings.selectedServerId
-                                ?.takeIf { sel -> combined.any { it.id == sel } }
+                                ?.takeIf { sel -> sel in combinedIds }
                                 ?: combined.firstOrNull()?.id
                             st.copy(
                                 subscriptions = st.subscriptions.map { if (it.id == sub.id) updatedSub else it },
                                 nodes = combined,
-                                settings = st.settings.copy(selectedServerId = nextSelected),
+                                settings = st.settings.copy(
+                                    selectedServerId = nextSelected,
+                                    favoriteServerIds = st.settings.favoriteServerIds.filter { it in combinedIds },
+                                ),
                             )
                         }
                     }.onFailure { err ->
@@ -408,13 +573,17 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSubscription(subId: String) {
         updateState { st ->
             val remainingNodes = st.nodes.filterNot { it.subId == subId }
+            val remainingIds = remainingNodes.mapTo(HashSet()) { it.id }
             val nextSelected = st.settings.selectedServerId
-                ?.takeIf { sel -> remainingNodes.any { it.id == sel } }
+                ?.takeIf { sel -> sel in remainingIds }
                 ?: remainingNodes.firstOrNull()?.id
             st.copy(
                 subscriptions = st.subscriptions.filterNot { it.id == subId },
                 nodes = remainingNodes,
-                settings = st.settings.copy(selectedServerId = nextSelected),
+                settings = st.settings.copy(
+                    selectedServerId = nextSelected,
+                    favoriteServerIds = st.settings.favoriteServerIds.filter { it in remainingIds },
+                ),
             )
         }
     }
@@ -436,9 +605,11 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 _bannerMessage.value = "Не удалось распознать серверы в тексте (проверьте формат URI/YAML/JSON/Base64)"
                 return@launch
             }
+            var addedCount = 0
             updateState { st ->
                 val existingIds = st.nodes.map { it.id }.toSet()
                 val added = parsed.filterNot { it.id in existingIds }
+                addedCount = added.size
                 val combined = st.nodes + added
                 val nextSelected = st.settings.selectedServerId ?: combined.firstOrNull()?.id
                 st.copy(
@@ -446,7 +617,11 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     settings = st.settings.copy(selectedServerId = nextSelected),
                 )
             }
-            _bannerMessage.value = "Импортировано серверов: ${parsed.size}"
+            _bannerMessage.value = if (addedCount > 0) {
+                "Импортировано новых серверов: $addedCount"
+            } else {
+                "Все серверы (${parsed.size}) уже добавлены"
+            }
         }
     }
 
@@ -461,17 +636,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 if (runtimeState.value.connectionState == ConnectionState.Connected) {
                     withContext(Dispatchers.IO) {
-                        val selected = nodes.firstOrNull {
-                            it.id == snapshot.settings.selectedServerId
-                        } ?: nodes.first()
-                        val built = CitrusConfigBuilder.buildConfig(
-                            selected = selected,
-                            allNodes = nodes,
-                            routing = snapshot.settings.routingMode,
-                            ipv6 = snapshot.settings.ipv6Enabled,
-                            bypassLan = snapshot.settings.bypassLan,
-                        )
-                        val nameToId = built.nodeIdToProxyName.entries.associate { (id, name) -> name to id }
+                        val nameToId = RelayVpnService.getProxyNodeMap()
+                            .ifEmpty { repo.readActiveProxyNodeMap() }
+                        if (nameToId.isEmpty()) return@withContext
                         runCatching {
                             CitrusEngine.healthCheckGroup("PROXY") { proxyName, delayMs ->
                                 val id = nameToId[proxyName] ?: return@healthCheckGroup
@@ -481,12 +648,16 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     val sem = Semaphore(4)
+                    val rejectInsecure = snapshot.settings.rejectInsecureTls
                     withContext(Dispatchers.IO) {
                         coroutineScope {
                             nodes.map { node ->
                                 async {
                                     sem.withPermit {
-                                        val yaml = CitrusConfigBuilder.buildSingleProxyYaml(node)
+                                        val yaml = CitrusConfigBuilder.buildSingleProxyYaml(
+                                            node,
+                                            rejectInsecureTls = rejectInsecure,
+                                        )
                                         val res = CitrusEngine.urlTestProxyYaml(yaml)
                                         val delay = res.delay.takeIf { it > 0 }
                                         updateNodeDelay(node.id, delay)
@@ -578,33 +749,63 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reconnectCurrent() {
+        restartConnection()
+    }
+
     fun restartConnection() {
         if (runtimeState.value.connectionState == ConnectionState.Disconnecting) return
         val st = _storedState.value
         val selected = st.nodes.firstOrNull { it.id == st.settings.selectedServerId }
             ?: st.nodes.firstOrNull() ?: return
+        _settingsChangedWhileConnected.value = false
         startVpnWithNode(selected)
     }
 
     fun disconnect() {
         if (!isTunnelActive()) return
+        _settingsChangedWhileConnected.value = false
         val ctx = getApplication<Application>()
-        ctx.startService(RelayVpnService.buildStopIntent(ctx))
+        runCatching {
+            ctx.startService(RelayVpnService.buildStopIntent(ctx))
+        }.onFailure { err ->
+            RelayVpnService.appendLog("ERROR", "Ошибка остановки службы: ${err.message}")
+        }
     }
+
+    private fun buildConfigForState(selected: ServerNode, st: StoredRelayState) =
+        CitrusConfigBuilder.buildConfig(
+            selected = selected,
+            allNodes = st.nodes,
+            routing = st.settings.routingMode,
+            ipv6 = st.settings.ipv6Enabled,
+            bypassLan = st.settings.bypassLan,
+            debugLogging = BuildConfig.DEBUG,
+            rejectInsecureTls = st.settings.rejectInsecureTls,
+            dnsPreset = st.settings.dnsPreset,
+            customDnsUrl = st.settings.customDnsUrl,
+            fakeIpEnabled = st.settings.fakeIpEnabled,
+            clientFingerprint = st.settings.clientFingerprint,
+            autoFastestEnabled = st.settings.autoFastestEnabled,
+            adblockEnabled = st.settings.adblockEnabled,
+            customRules = st.settings.customRules,
+        )
 
     private fun startVpnWithNode(selected: ServerNode) {
         val ctx = getApplication<Application>()
         val st = _storedState.value
+        _settingsChangedWhileConnected.value = false
         viewModelScope.launch(Dispatchers.IO) {
-            val built = CitrusConfigBuilder.buildConfig(
-                selected = selected,
-                allNodes = st.nodes,
-                routing = st.settings.routingMode,
-                ipv6 = st.settings.ipv6Enabled,
-                bypassLan = st.settings.bypassLan,
-                debugLogging = com.remontyash.relay.BuildConfig.DEBUG,
-            )
-            val profileDir = repo.writeActiveProfileConfig(built.yaml, built.selectedProxyName)
+            val built = try {
+                buildConfigForState(selected, st)
+            } catch (e: Exception) {
+                _bannerMessage.value = e.message ?: "Не удалось собрать профиль подключения"
+                return@launch
+            }
+            val proxyToNode = built.nodeIdToProxyName.entries.associate { (id, name) -> name to id }
+            RelayVpnService.updateProxyNodeMap(proxyToNode)
+            _nodeIdToProxyName.value = built.nodeIdToProxyName
+            val profileDir = repo.writeActiveProfileConfig(built.yaml, built.selectedProxyName, proxyToNode)
             val intent = RelayVpnService.buildStartIntent(
                 context = ctx,
                 profileDir = profileDir,
@@ -617,7 +818,12 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 splitMode = st.settings.splitTunnelMode,
                 splitPackages = st.settings.splitTunnelPackages,
             )
-            androidx.core.content.ContextCompat.startForegroundService(ctx, intent)
+            runCatching {
+                ContextCompat.startForegroundService(ctx, intent)
+            }.onFailure { err ->
+                RelayVpnService.appendLog("ERROR", "Не удалось запустить службу туннеля: ${err.message}")
+                _bannerMessage.value = "Система запретила запуск фоновой службы. Попробуйте снова."
+            }
         }
     }
 
@@ -717,8 +923,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         }
         pulseJob?.cancel()
         pulseJob = viewModelScope.launch {
-            val nodeLabel = runtimeState.value.activeProxyName.ifBlank { "Relay" }
-            val modeLabel = "TUN Mode ($nodeLabel)"
+            val modeLabel = "Туннель ASTAT"
             _pulseState.update {
                 it.copy(
                     stage = PulseStage.RUNNING_ACTIVE,

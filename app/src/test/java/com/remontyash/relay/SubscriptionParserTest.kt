@@ -3,6 +3,7 @@ package com.remontyash.relay
 import com.remontyash.relay.core.SubscriptionParser
 import com.remontyash.relay.data.Protocol
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -147,5 +148,66 @@ class SubscriptionParserTest {
         assertTrue(scopedA[0].id != scopedB[0].id)
         assertEquals("Group A", scopedA[0].group)
         assertEquals("Group B", scopedB[0].group)
+    }
+
+    @Test
+    fun rejectsHttpSubscriptionAndHardensValidation() {
+        val httpRes = SubscriptionParser.fetchSubscription("http://example.com/sub", "G")
+        assertTrue(httpRes.isFailure)
+        assertTrue(httpRes.exceptionOrNull()?.message?.contains("https://") == true)
+
+        assertTrue(SubscriptionParser.exceedsJsonDepth("[".repeat(20) + "]".repeat(20), 16))
+        assertFalse(SubscriptionParser.exceedsJsonDepth("""["[[[[[[[[[[[[[[[[[[[["]""", 16))
+
+        assertNull(SubscriptionParser.sanitizeWebPageUrl("javascript:alert(1)"))
+        assertNull(SubscriptionParser.sanitizeWebPageUrl("http://example.com"))
+        assertEquals("https://example.com/panel", SubscriptionParser.sanitizeWebPageUrl("https://example.com/panel"))
+
+        assertFalse(SubscriptionParser.isValidServerHost("127.0.0.1"))
+        assertFalse(SubscriptionParser.isValidServerHost("localhost"))
+        assertFalse(SubscriptionParser.isValidServerHost("169.254.169.254"))
+        assertFalse(SubscriptionParser.isValidServerHost("0.0.0.0"))
+        assertFalse(SubscriptionParser.isValidServerHost("::1"))
+        assertFalse(SubscriptionParser.isValidServerHost("::ffff:127.0.0.1"))
+        assertFalse(SubscriptionParser.isValidServerHost("::ffff:7f00:1"))
+        assertFalse(SubscriptionParser.isValidServerHost("::ffff:169.254.169.254"))
+        assertFalse(SubscriptionParser.isValidServerHost("::ffff:0.0.0.0"))
+        assertFalse(SubscriptionParser.isValidServerHost("0:0:0:0:0:ffff:7f00:1"))
+        assertTrue(SubscriptionParser.isValidServerHost("edge.example.com"))
+        assertTrue(SubscriptionParser.isValidServerHost("::ffff:1.1.1.1"))
+
+        assertTrue(SubscriptionParser.fetchSubscription("https://127.0.0.1/sub", "G").isFailure)
+        assertTrue(SubscriptionParser.fetchSubscription("https://metadata.google.internal/sub", "G").isFailure)
+        assertTrue(SubscriptionParser.fetchSubscription("https://[::ffff:127.0.0.1]/sub", "G").isFailure)
+    }
+
+    @Test
+    fun detectsInsecureNodesAndDistinguishesCredentialsInStableId() {
+        val ss1 = SubscriptionParser.parseUri("ss://rc4-md5:pw1@1.2.3.4:8388#Same", "G")!!
+        val ss2 = SubscriptionParser.parseUri("ss://rc4-md5:pw2@1.2.3.4:8388#Same", "G")!!
+        assertTrue(ss1.insecure)
+        assertTrue(ss1.id != ss2.id)
+
+        val socks1 = SubscriptionParser.parseUri("socks5://u1:p1@1.2.3.4:1080#Same", "G")!!
+        val socks2 = SubscriptionParser.parseUri("socks5://u2:p2@1.2.3.4:1080#Same", "G")!!
+        assertTrue(socks1.insecure)
+        assertTrue(socks1.id != socks2.id)
+
+        val http1 = SubscriptionParser.parseUri("http://u1:p1@1.2.3.4:8080#Same", "G")!!
+        val http2 = SubscriptionParser.parseUri("http://u2:p2@1.2.3.4:8080#Same", "G")!!
+        assertTrue(http1.insecure)
+        assertTrue(http1.id != http2.id)
+
+        val vlessInsecure = SubscriptionParser.parseUri(
+            "vless://11111111-2222-3333-4444-555555555555@ex.com:443?security=tls&allowInsecure=1#T",
+            "G",
+        )!!
+        assertTrue(vlessInsecure.insecure)
+
+        val vlessSafe = SubscriptionParser.parseUri(
+            "vless://11111111-2222-3333-4444-555555555555@ex.com:443?security=reality&pbk=PK&sni=ex.com#Safe",
+            "G",
+        )!!
+        assertTrue(!vlessSafe.insecure)
     }
 }

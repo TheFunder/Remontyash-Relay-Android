@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 plugins {
@@ -7,6 +8,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val appVersionName = "3.4.0"
+val appVersionCode = 30400
+
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
@@ -15,7 +19,15 @@ val hasReleaseKeystore = keystoreProps.getProperty("storeFile")?.let {
     file(it).exists() || rootProject.file(it).exists()
 } == true
 
+if (!hasReleaseKeystore) {
+    logger.warn("WARNING: keystore.properties or release keystore missing — release build type would fall back to debug signing.")
+}
+
 val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+
+base {
+    archivesName.set("ASTAT-$appVersionName")
+}
 
 android {
     namespace = "com.remontyash.relay"
@@ -25,9 +37,8 @@ android {
         applicationId = "com.remontyash.relay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30303
-        versionName = "3.3.3"
-        setProperty("archivesBaseName", "ASTAT-$versionName")
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -75,10 +86,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -94,8 +101,14 @@ android {
             excludes += "/META-INF/versions/**/OSGI-INF/MANIFEST.MF"
         }
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
