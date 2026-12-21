@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.kr328.clash.core.CitrusEngine
 import com.remontyash.relay.BuildConfig
+import com.remontyash.relay.RemontyashApp
 import com.remontyash.relay.core.CitrusConfigBuilder
 import com.remontyash.relay.core.DevicePerfDetector
 import com.remontyash.relay.core.PulseEngine
@@ -158,8 +159,6 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             _detectedPerfTier.value = DevicePerfDetector.detect(getApplication())
-            cachedCoreVersion = runCatching { CitrusEngine.coreVersion() }
-                .getOrNull()?.takeIf { it.isNotBlank() } ?: "Citrus"
             val loaded = repo.loadState()
             _storedState.value = loaded
             val persistedProxyMap = repo.readActiveProxyNodeMap()
@@ -170,6 +169,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             _stateLoaded.value = true
             GeoDatabaseManager.ensureBundledGeoDatabases(getApplication())
             _geoStatus.value = GeoDatabaseManager.getStatus(getApplication())
+            RemontyashApp.coreReady.await()
+            cachedCoreVersion = runCatching { CitrusEngine.coreVersion() }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: "Citrus"
             loadInstalledApps()
         }
 

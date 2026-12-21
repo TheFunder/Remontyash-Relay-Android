@@ -335,11 +335,15 @@ object CitrusConfigBuilder {
             if (!ipv6) {
                 add(JsonPrimitive("IP-CIDR6,::/0,REJECT,no-resolve"))
             }
-            if (adblockEnabled) {
-                add(JsonPrimitive("GEOSITE,category-ads-all,REJECT"))
-            }
             customRules.mapNotNull(::validateCustomRule).distinct().forEach { rule ->
                 add(JsonPrimitive(rule))
+            }
+            if (adblockEnabled) {
+                if (useMrsActive) {
+                    add(JsonPrimitive("RULE-SET,ads-reject,REJECT"))
+                } else {
+                    add(JsonPrimitive("GEOSITE,category-ads-all,REJECT"))
+                }
             }
             when (routing) {
                 RoutingMode.ALL_EXCEPT_RU -> {
@@ -351,6 +355,17 @@ object CitrusConfigBuilder {
                         add(JsonPrimitive("GEOIP,RU,DIRECT"))
                     }
                     add(JsonPrimitive("MATCH,PROXY"))
+                }
+                RoutingMode.RU_BLOCKED -> {
+                    if (useMrsActive) {
+                        add(JsonPrimitive("RULE-SET,ru-blocked-domain,PROXY"))
+                        add(JsonPrimitive("RULE-SET,ru-blocked-ip,PROXY,no-resolve"))
+                        add(JsonPrimitive("MATCH,DIRECT"))
+                    } else {
+                        add(JsonPrimitive("GEOSITE,category-ru,DIRECT"))
+                        add(JsonPrimitive("GEOIP,RU,DIRECT"))
+                        add(JsonPrimitive("MATCH,PROXY"))
+                    }
                 }
                 RoutingMode.GLOBAL -> {
                     add(JsonPrimitive("MATCH,PROXY"))
@@ -402,9 +417,9 @@ object CitrusConfigBuilder {
             buildMap {
                 put("*.lan", JsonPrimitive("system"))
                 put("*.local", JsonPrimitive("system"))
-                if (routing == RoutingMode.ALL_EXCEPT_RU) {
+                if (routing == RoutingMode.ALL_EXCEPT_RU || routing == RoutingMode.RU_BLOCKED) {
                     put(
-                        "geosite:category-ru",
+                        if (useMrsActive) "rule-set:ru-direct" else "geosite:category-ru",
                         JsonArray(listOf("https://common.dot.dns.yandex.net/dns-query").map(::JsonPrimitive)),
                     )
                 }
@@ -452,7 +467,6 @@ object CitrusConfigBuilder {
             "tcp-concurrent" to JsonPrimitive(tunParams.tcpConcurrent),
             "keep-alive-interval" to JsonPrimitive(tunParams.keepAliveInterval),
             "unified-delay" to JsonPrimitive(true),
-            "geodata-mode" to JsonPrimitive(true),
             "geodata-loader" to JsonPrimitive("memconservative"),
             "geo-auto-update" to JsonPrimitive(false),
             "geox-url" to JsonObject(
@@ -461,7 +475,8 @@ object CitrusConfigBuilder {
                     "geosite" to JsonPrimitive("https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat"),
                 )
             ),
-            "find-process-mode" to JsonPrimitive("always"),
+            "find-process-mode" to JsonPrimitive("off"),
+            "geodata-mode" to JsonPrimitive(!useMrsActive),
             "profile" to JsonObject(
                 mapOf(
                     "store-selected" to JsonPrimitive(false),
@@ -477,7 +492,7 @@ object CitrusConfigBuilder {
                             "type" to JsonPrimitive("file"),
                             "behavior" to JsonPrimitive("domain"),
                             "format" to JsonPrimitive("mrs"),
-                            "path" to JsonPrimitive("./rules/ru-direct.mrs"),
+                            "path" to JsonPrimitive("./rules/category-ru.mrs"),
                         )
                     ),
                     "ru-ip" to JsonObject(
@@ -486,6 +501,30 @@ object CitrusConfigBuilder {
                             "behavior" to JsonPrimitive("ipcidr"),
                             "format" to JsonPrimitive("mrs"),
                             "path" to JsonPrimitive("./rules/ru-ip.mrs"),
+                        )
+                    ),
+                    "ru-blocked-domain" to JsonObject(
+                        mapOf(
+                            "type" to JsonPrimitive("file"),
+                            "behavior" to JsonPrimitive("domain"),
+                            "format" to JsonPrimitive("mrs"),
+                            "path" to JsonPrimitive("./rules/ru-blocked-domain.mrs"),
+                        )
+                    ),
+                    "ru-blocked-ip" to JsonObject(
+                        mapOf(
+                            "type" to JsonPrimitive("file"),
+                            "behavior" to JsonPrimitive("ipcidr"),
+                            "format" to JsonPrimitive("mrs"),
+                            "path" to JsonPrimitive("./rules/ru-blocked-ip.mrs"),
+                        )
+                    ),
+                    "ads-reject" to JsonObject(
+                        mapOf(
+                            "type" to JsonPrimitive("file"),
+                            "behavior" to JsonPrimitive("domain"),
+                            "format" to JsonPrimitive("mrs"),
+                            "path" to JsonPrimitive("./rules/category-ads-all.mrs"),
                         )
                     ),
                 )

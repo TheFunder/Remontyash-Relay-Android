@@ -9,8 +9,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val appVersionName = "4.0.1"
-val appBaseVersionCode = 40010
+val appVersionName = "5.0.0"
+val appBaseVersionCode = 50000
 
 val abiVersionCodes = mapOf(
     "armeabi-v7a" to 1,

@@ -17,6 +17,7 @@ enum class Protocol(val badge: String) {
 
 enum class RoutingMode(val label: String, val subtitle: String) {
     ALL_EXCEPT_RU("Умный (без РФ)", "Сайты и банки РФ идут напрямую, остальное — через ASTAT"),
+    RU_BLOCKED("Только заблокированное", "Через ASTAT идут только заблокированные ресурсы, минимум нагрузки"),
     GLOBAL("Весь трафик", "Все подключения устройства направляются через туннель"),
     ONLY_RU("Только РФ", "Через ASTAT идут только российские сайты и адреса"),
 }
@@ -24,6 +25,7 @@ enum class RoutingMode(val label: String, val subtitle: String) {
 enum class TunStackMode(val id: String, val label: String) {
     GVISOR("gvisor", "gVisor"),
     SYSTEM("system", "System"),
+    MIPS("mips", "MIPS"),
 }
 
 enum class SplitTunnelMode(val label: String) {
@@ -251,7 +253,10 @@ data class GeoDatabaseStatus(
     val geoIpSizeBytes: Long = 0L,
     val geoSiteExists: Boolean = false,
     val geoSiteSizeBytes: Long = 0L,
-    val lastUpdatedLabel: String = "Встроенная база",
+    val mrsReady: Boolean = false,
+    val mrsCount: Int = 0,
+    val mrsSizeBytes: Long = 0L,
+    val lastUpdatedLabel: String = "Компактные правила .mrs",
 )
 
 object Formatters {

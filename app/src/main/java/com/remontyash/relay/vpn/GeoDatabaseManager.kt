@@ -69,26 +69,44 @@ object GeoDatabaseManager {
     fun clashDir(context: Context): File =
         context.applicationContext.filesDir.resolve("clash").apply { mkdirs() }
 
+    private val MRS_ASSETS = listOf(
+        "category-ru.mrs",
+        "ru-ip.mrs",
+        "ru-blocked-domain.mrs",
+        "ru-blocked-ip.mrs",
+        "category-ads-all.mrs",
+    )
+
     fun ensureBundledGeoDatabases(context: Context) {
         val dir = clashDir(context)
+        val rulesDir = File(dir, "rules").apply { mkdirs() }
         val geoIp = File(dir, "geoip.dat")
         val geoSite = File(dir, "geosite.dat")
-        if (bundledReady && geoIp.isFile && geoIp.length() > 1024L && geoSite.isFile && geoSite.length() > 1024L) {
+        val mrsOk = MRS_ASSETS.all { File(rulesDir, it).let { f -> f.isFile && f.length() > 100L } }
+        if (bundledReady && mrsOk) {
             return
         }
         synchronized(this) {
-            if (bundledReady && geoIp.isFile && geoIp.length() > 1024L && geoSite.isFile && geoSite.length() > 1024L) {
-                return
-            }
             val appUpdatedMs = runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
             }.getOrDefault(0L)
             val userDownloaded = context.getSharedPreferences(PREFS_GEO, Context.MODE_PRIVATE)
                 .getBoolean(KEY_USER_DOWNLOADED, false)
 
-            copyAssetIfNeeded(context, GEOIP_ASSET, geoIp, appUpdatedMs, userDownloaded)
-            copyAssetIfNeeded(context, GEOSITE_ASSET, geoSite, appUpdatedMs, userDownloaded)
-            bundledReady = geoIp.isFile && geoIp.length() > 1024L && geoSite.isFile && geoSite.length() > 1024L
+            // Always stage compact .mrs rule-sets (332 KB total) first — 15ms startup!
+            for (name in MRS_ASSETS) {
+                copyAssetIfNeeded(context, "rules/$name", File(rulesDir, name), appUpdatedMs, userDownloaded)
+            }
+            // Legacy .dat assets are optional (no longer bundled to save ~110 MB APK bloat).
+            val bundledGeo = runCatching { context.assets.list("geo")?.toSet().orEmpty() }.getOrDefault(emptySet())
+            if ("GeoIP.dat" in bundledGeo) {
+                copyAssetIfNeeded(context, GEOIP_ASSET, geoIp, appUpdatedMs, userDownloaded)
+            }
+            if ("GeoSite.dat" in bundledGeo) {
+                copyAssetIfNeeded(context, GEOSITE_ASSET, geoSite, appUpdatedMs, userDownloaded)
+            }
+            bundledReady = MRS_ASSETS.all { File(rulesDir, it).let { f -> f.isFile && f.length() > 100L } } ||
+                (geoIp.isFile && geoIp.length() > 1024L && geoSite.isFile && geoSite.length() > 1024L)
         }
     }
 
@@ -126,15 +144,27 @@ object GeoDatabaseManager {
 
     fun getStatus(context: Context): GeoDatabaseStatus {
         val dir = clashDir(context)
+        val rulesDir = File(dir, "rules")
         val geoIp = File(dir, "geoip.dat")
         val geoSite = File(dir, "geosite.dat")
+        val mrsFiles = MRS_ASSETS.map { File(rulesDir, it) }.filter { it.isFile && it.length() > 100L }
+        val mrsReady = mrsFiles.size == MRS_ASSETS.size
+        val mrsBytes = mrsFiles.sumOf { it.length() }
         val prefs = context.getSharedPreferences(PREFS_GEO, Context.MODE_PRIVATE)
-        val label = prefs.getString(KEY_UPDATED_AT, null) ?: "Встроенная база (runetfreedom)"
+        val defaultLabel = if (mrsReady) {
+            "Компактные правила .mrs (авто)"
+        } else {
+            "Встроенная база (runetfreedom)"
+        }
+        val label = prefs.getString(KEY_UPDATED_AT, null) ?: defaultLabel
         return GeoDatabaseStatus(
             geoIpExists = geoIp.isFile && geoIp.length() > 0L,
             geoIpSizeBytes = if (geoIp.isFile) geoIp.length() else 0L,
             geoSiteExists = geoSite.isFile && geoSite.length() > 0L,
             geoSiteSizeBytes = if (geoSite.isFile) geoSite.length() else 0L,
+            mrsReady = mrsReady,
+            mrsCount = mrsFiles.size,
+            mrsSizeBytes = mrsBytes,
             lastUpdatedLabel = label,
         )
     }

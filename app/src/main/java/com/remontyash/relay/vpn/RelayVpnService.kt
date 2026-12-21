@@ -972,7 +972,11 @@ class RelayVpnService : VpnService() {
 
         fun hasLocalRuMrsFiles(context: Context): Boolean {
             val rulesDir = File(GeoDatabaseManager.clashDir(context), "rules")
-            return File(rulesDir, "ru-direct.mrs").isFile && File(rulesDir, "ru-ip.mrs").isFile
+            return File(rulesDir, "category-ru.mrs").isFile &&
+                File(rulesDir, "ru-ip.mrs").isFile &&
+                File(rulesDir, "ru-blocked-domain.mrs").isFile &&
+                File(rulesDir, "ru-blocked-ip.mrs").isFile &&
+                File(rulesDir, "category-ads-all.mrs").isFile
         }
         private const val NOTIFICATION_ID = 2100
         private const val MAX_LOG_ENTRIES = 240

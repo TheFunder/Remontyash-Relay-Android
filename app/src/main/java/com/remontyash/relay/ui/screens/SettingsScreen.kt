@@ -555,6 +555,7 @@ fun SettingsScreen(
                                         val selected = s.routingMode == mode
                                         val modeIcon = when (mode) {
                                             RoutingMode.ALL_EXCEPT_RU -> Icons.AutoMirrored.Filled.AltRoute
+                                            RoutingMode.RU_BLOCKED -> Icons.Default.Shield
                                             RoutingMode.GLOBAL -> Icons.Default.Public
                                             RoutingMode.ONLY_RU -> Icons.Default.Shield
                                         }
@@ -1038,13 +1039,30 @@ fun SettingsScreen(
                                     InfoLine("Сборка ядра", coreVersion.ifBlank { "Citrus" })
                                     Spacer(Modifier.height(8.dp))
                                     InfoLine(
+                                        "Правила .mrs",
+                                        if (geoStatus.mrsReady) {
+                                            "${geoStatus.mrsCount} шт. · ${Formatters.formatBytes(geoStatus.mrsSizeBytes)}"
+                                        } else {
+                                            "Отсутствуют"
+                                        },
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    InfoLine(
                                         "GeoIP.dat",
-                                        if (geoStatus.geoIpExists) Formatters.formatBytes(geoStatus.geoIpSizeBytes) else "Отсутствует",
+                                        when {
+                                            geoStatus.geoIpExists -> Formatters.formatBytes(geoStatus.geoIpSizeBytes)
+                                            geoStatus.mrsReady -> "По требованию"
+                                            else -> "Отсутствует"
+                                        },
                                     )
                                     Spacer(Modifier.height(8.dp))
                                     InfoLine(
                                         "GeoSite.dat",
-                                        if (geoStatus.geoSiteExists) Formatters.formatBytes(geoStatus.geoSiteSizeBytes) else "Отсутствует",
+                                        when {
+                                            geoStatus.geoSiteExists -> Formatters.formatBytes(geoStatus.geoSiteSizeBytes)
+                                            geoStatus.mrsReady -> "По требованию"
+                                            else -> "Отсутствует"
+                                        },
                                     )
                                     Spacer(Modifier.height(8.dp))
                                     InfoLine("Статус Geo-баз", geoStatus.lastUpdatedLabel)
