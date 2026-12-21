@@ -253,7 +253,7 @@ half4 main(float2 fragCoord) {
     float d = sdRoundRect(p, halfSize, uRadius);
 
     // Strictly on the glass edge/bezel; interior stays 100% transparent for crisp text.
-    if (d > 0.75 || d < -11.0) {
+    if (d > 0.75 || d < -9.0) {
         return half4(0.0);
     }
 
@@ -263,31 +263,33 @@ half4 main(float2 fragCoord) {
     float backAlign = max(dot(n, -ld), 0.0);
 
     // Outer optical rim (hairline) + soft inner refraction lip.
-    float rim = 1.0 - smoothstep(0.0, max(uRimPx * 1.45, 1.0), abs(d + uRimPx * 0.45));
-    float innerLip = exp(-max(-d, 0.0) * 0.52) * smoothstep(-10.5, -0.6, d);
+    float rim = 1.0 - smoothstep(0.0, max(uRimPx * 1.35, 1.0), abs(d + uRimPx * 0.45));
+    float innerLip = exp(-max(-d, 0.0) * 0.62) * smoothstep(-8.5, -0.6, d);
 
-    // Ultra-delicate micro chromatic rim (~0.8 px dispersion strictly on edge, zero rainbow wash).
+    // Ultra-delicate micro chromatic rim (~0.75 px dispersion strictly on edge, zero rainbow wash).
     float dWarm = sdRoundRect(p - n * 0.75, halfSize, uRadius);
     float dCool = sdRoundRect(p + n * 0.75, halfSize, uRadius);
-    float rimWarm = 1.0 - smoothstep(0.0, max(uRimPx * 1.15, 0.9), abs(dWarm + uRimPx * 0.45));
-    float rimCool = 1.0 - smoothstep(0.0, max(uRimPx * 1.15, 0.9), abs(dCool + uRimPx * 0.45));
-    float dispStrength = uDark > 0.5 ? 0.14 : 0.09;
-    float3 chroma = float3(rimWarm * 0.92, rim * 0.50, rimCool * 1.0) * dispStrength * (0.35 + 0.65 * specAlign);
+    float rimWarm = 1.0 - smoothstep(0.0, max(uRimPx * 1.1, 0.9), abs(dWarm + uRimPx * 0.45));
+    float rimCool = 1.0 - smoothstep(0.0, max(uRimPx * 1.1, 0.9), abs(dCool + uRimPx * 0.45));
+    float dispStrength = uDark > 0.5 ? 0.065 : 0.042;
+    float3 chromaPremul = float3(rimWarm * 0.90, rim * 0.48, rimCool * 1.0) * dispStrength * (0.35 + 0.65 * specAlign);
+    float chromaAlpha = max(max(chromaPremul.r, chromaPremul.g), chromaPremul.b);
 
-    float specPower = pow(specAlign, 2.6);
-    float baseRimAlpha = uDark > 0.5 ? 0.17 : 0.24;
-    float specAlpha = (uDark > 0.5 ? 0.44 : 0.52) * specPower;
-    float lipAlpha = (uDark > 0.5 ? 0.07 : 0.09) * innerLip * (0.25 + 0.75 * specAlign);
+    float specPower = pow(specAlign, 2.8);
+    float baseRimAlpha = uDark > 0.5 ? 0.11 : 0.16;
+    float specAlpha = (uDark > 0.5 ? 0.22 : 0.26) * specPower;
+    float backWeight = uDark > 0.5 ? 0.08 : (0.05 + uAccentMix * 0.08);
+    float lipAlpha = (uDark > 0.5 ? 0.04 : 0.05) * innerLip * (0.25 + 0.75 * specAlign);
 
-    float3 rimBase = uDark > 0.5 ? float3(1.0, 1.0, 1.0) : float3(1.0, 1.0, 1.0);
-    float3 backCol = mix(rimBase, uAccent, uAccentMix * 0.55);
+    float3 rimBase = float3(1.0);
+    float3 backCol = mix(rimBase, uAccent, uAccentMix * 0.50);
 
-    float3 col = rimBase * (rim * (baseRimAlpha + specAlpha) + lipAlpha);
-    col += backCol * rim * backAlign * (uDark > 0.5 ? 0.13 : 0.08 + uAccentMix * 0.12);
-    col += chroma;
-
-    float alpha = clamp(rim * (baseRimAlpha + specAlpha + backAlign * 0.14) + lipAlpha + length(chroma) * 0.38, 0.0, 0.65);
-    return half4(half3(clamp(col, 0.0, 1.0)), half(alpha));
+    float mainRimAlpha = rim * (baseRimAlpha + specAlpha);
+    float backRimAlpha = rim * backAlign * backWeight;
+    float3 outRgb = rimBase * (mainRimAlpha + lipAlpha) + backCol * backRimAlpha + chromaPremul;
+    float outA = clamp(mainRimAlpha + backRimAlpha + lipAlpha + chromaAlpha, 0.0, 0.42);
+    // AGSL/SkSL strictly requires premultiplied alpha (rgb <= a).
+    return half4(half3(clamp(outRgb, 0.0, outA)), half(outA));
 }
 """
 
