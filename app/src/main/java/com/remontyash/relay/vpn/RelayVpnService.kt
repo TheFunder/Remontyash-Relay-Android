@@ -30,6 +30,7 @@ import com.remontyash.relay.data.AppTrafficRow
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.LogEntry
+import com.remontyash.relay.data.PerfProfile
 import com.remontyash.relay.data.RelayRepository
 import com.remontyash.relay.data.SplitTunnelMode
 import kotlinx.coroutines.CancellationException
@@ -117,6 +118,7 @@ class RelayVpnService : VpnService() {
         val bypassLan: Boolean,
         val autoFailover: Boolean,
         val splitConfig: SplitTunnelingConfig,
+        val perfProfile: PerfProfile = PerfProfile.BALANCED,
     )
 
     override fun onCreate() {
@@ -164,6 +166,10 @@ class RelayVpnService : VpnService() {
                         autoFastestEnabled = stored.settings.autoFastestEnabled,
                         adblockEnabled = stored.settings.adblockEnabled,
                         customRules = stored.settings.customRules,
+                        perfProfile = stored.settings.perfProfile,
+                        useMrsRules = stored.settings.useMrsRules,
+                        hasLocalRuMrs = hasLocalRuMrsFiles(this@RelayVpnService),
+                        proxyChains = stored.settings.proxyChains,
                     )
                 } catch (e: Exception) {
                     appendLog("ERROR", "Always-On ASTAT: ошибка профиля — ${e.message}")
@@ -184,6 +190,7 @@ class RelayVpnService : VpnService() {
                     bypassLan = defaults.bypassLan,
                     autoFailover = defaults.autoFailover,
                     splitConfig = SplitTunnelingConfig(defaults.splitMode, defaults.splitPackages),
+                    perfProfile = stored.settings.perfProfile,
                 )
                 launchTunnel(cfg)
             }
@@ -308,6 +315,10 @@ class RelayVpnService : VpnService() {
         }.getOrDefault(defaults.splitMode)
         val splitPkgs = intent.getStringArrayListExtra(EXTRA_SPLIT_PACKAGES)?.toSet()
             ?: defaults.splitPackages
+        val perfProfile = runCatching {
+            val raw = intent.getStringExtra(EXTRA_PERF_PROFILE)
+            PerfProfile.entries.firstOrNull { it.id == raw || it.name == raw }
+        }.getOrNull() ?: PerfProfile.BALANCED
         return LaunchConfig(
             profileDir = profileDir,
             selectedProxyName = intent.getStringExtra(EXTRA_PROXY_NAME)?.takeIf { it.isNotBlank() }
@@ -318,6 +329,7 @@ class RelayVpnService : VpnService() {
             bypassLan = intent.getBooleanExtra(EXTRA_BYPASS_LAN, defaults.bypassLan),
             autoFailover = intent.getBooleanExtra(EXTRA_AUTO_FAILOVER, defaults.autoFailover),
             splitConfig = SplitTunnelingConfig(splitMode, splitPkgs),
+            perfProfile = perfProfile,
         )
     }
 
@@ -438,9 +450,10 @@ class RelayVpnService : VpnService() {
     }
 
     private fun establishTunInterface(cfg: LaunchConfig): Int {
+        val tunParams = CitrusConfigBuilder.tunParamsFor(cfg.perfProfile)
         val builder = Builder()
             .setSession(getString(R.string.vpn_session_name))
-            .setMtu(TUN_MTU)
+            .setMtu(tunParams.mtu)
             .setBlocking(false)
             .addAddress("172.19.0.1", 30)
             .addRoute("0.0.0.0", 0)
@@ -840,12 +853,21 @@ class RelayVpnService : VpnService() {
     private fun startForegroundSafe(notification: Notification): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceCompat.startForeground(
-                    this,
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-                )
+                try {
+                    ServiceCompat.startForeground(
+                        this,
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
+                    )
+                } catch (_: SecurityException) {
+                    ServiceCompat.startForeground(
+                        this,
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                    )
+                }
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -944,9 +966,14 @@ class RelayVpnService : VpnService() {
         const val EXTRA_AUTO_FAILOVER = "auto_failover"
         const val EXTRA_SPLIT_MODE = "split_mode"
         const val EXTRA_SPLIT_PACKAGES = "split_packages"
+        const val EXTRA_PERF_PROFILE = "perf_profile"
 
-        private const val TUN_MTU = 9000
         private const val CHANNEL_ID = "remontyash_relay_vpn"
+
+        fun hasLocalRuMrsFiles(context: Context): Boolean {
+            val rulesDir = File(GeoDatabaseManager.clashDir(context), "rules")
+            return File(rulesDir, "ru-direct.mrs").isFile && File(rulesDir, "ru-ip.mrs").isFile
+        }
         private const val NOTIFICATION_ID = 2100
         private const val MAX_LOG_ENTRIES = 240
 
@@ -1009,6 +1036,7 @@ class RelayVpnService : VpnService() {
             autoFailover: Boolean,
             splitMode: SplitTunnelMode,
             splitPackages: Collection<String>,
+            perfProfile: PerfProfile = PerfProfile.BALANCED,
         ): Intent = Intent(context, RelayVpnService::class.java).apply {
             action = ACTION_START
             putExtra(EXTRA_PROFILE_DIR, profileDir.absolutePath)
@@ -1020,6 +1048,7 @@ class RelayVpnService : VpnService() {
             putExtra(EXTRA_AUTO_FAILOVER, autoFailover)
             putExtra(EXTRA_SPLIT_MODE, splitMode.name)
             putStringArrayListExtra(EXTRA_SPLIT_PACKAGES, ArrayList(splitPackages))
+            putExtra(EXTRA_PERF_PROFILE, perfProfile.id)
         }
 
         fun buildStopIntent(context: Context): Intent =

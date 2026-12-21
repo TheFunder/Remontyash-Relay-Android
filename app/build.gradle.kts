@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
@@ -8,8 +9,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val appVersionName = "3.4.0"
-val appVersionCode = 30400
+val appVersionName = "4.0.0"
+val appBaseVersionCode = 40000
+
+val abiVersionCodes = mapOf(
+    "armeabi-v7a" to 1,
+    "x86_64" to 2,
+    "arm64-v8a" to 3,
+)
 
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
@@ -37,15 +44,21 @@ android {
         applicationId = "com.remontyash.relay"
         minSdk = 26
         targetSdk = 35
-        versionCode = appVersionCode
+        versionCode = appBaseVersionCode
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
-        ndk {
-            abiFilters += supportedAbis
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include(*supportedAbis.toTypedArray())
+            isUniversalApk = true
         }
     }
 
@@ -102,6 +115,18 @@ android {
         }
         jniLibs {
             useLegacyPackaging = false
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters
+                .find { it.filterType == FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            val offset = abiVersionCodes[abi] ?: 0
+            output.versionCode.set(appBaseVersionCode + offset)
         }
     }
 }

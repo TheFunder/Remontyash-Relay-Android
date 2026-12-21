@@ -74,18 +74,37 @@ class RelayTileService : TileService() {
                             launch(Dispatchers.Main.immediate) { openApp() }
                             return@launch
                         }
-                        val built = CitrusConfigBuilder.buildConfig(
-                            selected = selected,
-                            allNodes = stored.nodes,
-                            routing = stored.settings.routingMode,
-                            ipv6 = stored.settings.ipv6Enabled,
-                            bypassLan = stored.settings.bypassLan,
-                        )
-                        repo.writeActiveProfileConfig(built.yaml, built.selectedProxyName)
+                        val built = try {
+                            CitrusConfigBuilder.buildConfig(
+                                selected = selected,
+                                allNodes = stored.nodes,
+                                routing = stored.settings.routingMode,
+                                ipv6 = stored.settings.ipv6Enabled,
+                                bypassLan = stored.settings.bypassLan,
+                                rejectInsecureTls = stored.settings.rejectInsecureTls,
+                                dnsPreset = stored.settings.dnsPreset,
+                                customDnsUrl = stored.settings.customDnsUrl,
+                                fakeIpEnabled = stored.settings.fakeIpEnabled,
+                                clientFingerprint = stored.settings.clientFingerprint,
+                                autoFastestEnabled = stored.settings.autoFastestEnabled,
+                                adblockEnabled = stored.settings.adblockEnabled,
+                                customRules = stored.settings.customRules,
+                                perfProfile = stored.settings.perfProfile,
+                                useMrsRules = stored.settings.useMrsRules,
+                                proxyChains = stored.settings.proxyChains,
+                            )
+                        } catch (_: Exception) {
+                            launch(Dispatchers.Main.immediate) { openApp() }
+                            return@launch
+                        }
+                        val proxyToNode = built.nodeIdToProxyName.entries.associate { (id, name) -> name to id }
+                        RelayVpnService.updateProxyNodeMap(proxyToNode)
+                        repo.writeActiveProfileConfig(built.yaml, built.selectedProxyName, proxyToNode)
                         repo.syncRuntimePrefs(stored.settings)
                     }
 
                     val params = repo.readTileParams()
+                    val perfProfile = repo.loadState().settings.perfProfile
                     val intent = RelayVpnService.buildStartIntent(
                         context = this@RelayTileService,
                         profileDir = File(params.profileDirPath),
@@ -97,6 +116,7 @@ class RelayTileService : TileService() {
                         autoFailover = params.autoFailover,
                         splitMode = params.splitMode,
                         splitPackages = params.splitPackages,
+                        perfProfile = perfProfile,
                     )
                     val started = runCatching {
                         ContextCompat.startForegroundService(this@RelayTileService, intent)

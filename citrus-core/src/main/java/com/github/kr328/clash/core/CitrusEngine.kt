@@ -122,6 +122,10 @@ object CitrusEngine {
         else json.decodeFromString(ConnectionsSnapshot.serializer(), raw)
     }.getOrDefault(ConnectionsSnapshot())
 
+    fun closeConnection(id: String): Boolean = runCatching {
+        Bridge.nativeCloseConnection(id)
+    }.getOrDefault(false)
+
     fun closeAllConnections(): Int = runCatching {
         Bridge.nativeCloseAllConnections()
     }.getOrDefault(0)

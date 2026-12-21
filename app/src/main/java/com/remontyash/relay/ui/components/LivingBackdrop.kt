@@ -151,7 +151,7 @@ fun GlassSculptureBackdrop(
     val blurPx = with(density) {
         when (graphicsQuality) {
             GraphicsQuality.HIGH -> 26.dp.toPx()
-            GraphicsQuality.BALANCED -> 18.dp.toPx()
+            GraphicsQuality.BALANCED, GraphicsQuality.AUTO -> 18.dp.toPx()
             GraphicsQuality.LITE -> 0f
         }
     }

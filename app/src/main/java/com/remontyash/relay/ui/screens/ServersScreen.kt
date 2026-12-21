@@ -1,5 +1,6 @@
 package com.remontyash.relay.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,12 +29,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -81,6 +86,7 @@ import com.remontyash.relay.core.ErrorHumanizer
 import com.remontyash.relay.core.ErrorKind
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.Formatters
+import com.remontyash.relay.data.ProxyChain
 import com.remontyash.relay.data.ServerNode
 import com.remontyash.relay.data.StoredRelayState
 import com.remontyash.relay.data.Subscription
@@ -90,6 +96,7 @@ import com.remontyash.relay.ui.components.FrostedChip
 import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedPillSwitch
 import com.remontyash.relay.ui.components.LocalAstatWidthClass
+import com.remontyash.relay.ui.components.PredictiveBackDialogContainer
 import com.remontyash.relay.ui.components.SectionLabel
 import com.remontyash.relay.ui.components.StatusStateCard
 import com.remontyash.relay.ui.components.bounceClickable
@@ -140,6 +147,8 @@ fun ServersScreen(
     onTestAllDelays: () -> Unit,
     onToggleCompactList: (Boolean) -> Unit = {},
     onConnectFastest: () -> Unit = {},
+    onAddProxyChain: (name: String, entryNodeId: String, exitNodeId: String) -> Boolean = { _, _, _ -> false },
+    onDeleteProxyChain: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
@@ -168,8 +177,12 @@ fun ServersScreen(
         runCatching { ServerSortMode.valueOf(sortModeName) }.getOrDefault(ServerSortMode.PING)
     }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showChainDialog by rememberSaveable { mutableStateOf(false) }
+    var chainsExpanded by rememberSaveable { mutableStateOf(true) }
     var pendingDeleteSub by remember { mutableStateOf<Subscription?>(null) }
     var pendingDeleteNode by remember { mutableStateOf<ServerNode?>(null) }
+    var pendingDeleteChain by remember { mutableStateOf<ProxyChain?>(null) }
+    val nodesById = remember(stored.nodes) { stored.nodes.associateBy { it.id } }
 
     val favIds = remember(stored.settings.favoriteServerIds) {
         stored.settings.favoriteServerIds.toSet()
@@ -295,6 +308,141 @@ fun ServersScreen(
                             label = "Добавить",
                             onClick = { showAddDialog = true },
                         )
+                    }
+                }
+            }
+
+            if (stored.nodes.size >= 2 || stored.settings.proxyChains.isNotEmpty()) {
+                item(span = { GridItemSpan(columns) }) {
+                    FrostedCard(
+                        radius = 24.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.animateContentSize(AstatMotion.spatialDefault()),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Hub,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            SectionLabel(
+                                text = "Цепочки (${stored.settings.proxyChains.size})",
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (stored.nodes.size >= 2) {
+                                SmallGlassAction(
+                                    icon = Icons.Default.Add,
+                                    label = "Цепочка",
+                                    busy = false,
+                                    enabled = true,
+                                    onClick = { showChainDialog = true },
+                                )
+                            }
+                            if (stored.settings.proxyChains.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        chainsExpanded = !chainsExpanded
+                                    },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (chainsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (chainsExpanded) "Свернуть" else "Развернуть",
+                                        tint = colors.text2,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (stored.settings.proxyChains.isEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Многошаговый маршрут «Вход → Выход» через два разных сервера.",
+                                fontFamily = GolosFamily,
+                                fontSize = 12.sp,
+                                color = colors.textMuted,
+                            )
+                        } else if (chainsExpanded) {
+                            Spacer(Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                stored.settings.proxyChains.forEach { chain ->
+                                    val entry = nodesById[chain.entryNodeId]
+                                    val exit = nodesById[chain.exitNodeId]
+                                    FrostedNested(
+                                        radius = 14.dp,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = chain.name.ifBlank { "Цепочка" },
+                                                    fontFamily = GolosFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp,
+                                                    color = colors.text1,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Text(
+                                                        text = entry?.let { Formatters.cleanNodeName(it.name, it.countryCode) } ?: "Удалён",
+                                                        fontFamily = MonoFamily,
+                                                        fontSize = 10.5.sp,
+                                                        color = if (entry != null) colors.text2 else colors.danger,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false),
+                                                    )
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                        contentDescription = null,
+                                                        tint = colors.accent,
+                                                        modifier = Modifier.size(12.dp),
+                                                    )
+                                                    Text(
+                                                        text = exit?.let { Formatters.cleanNodeName(it.name, it.countryCode) } ?: "Удалён",
+                                                        fontFamily = MonoFamily,
+                                                        fontSize = 10.5.sp,
+                                                        color = if (exit != null) colors.text2 else colors.danger,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false),
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.tap()
+                                                    pendingDeleteChain = chain
+                                                },
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "Удалить цепочку",
+                                                    tint = colors.danger,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -519,6 +667,30 @@ fun ServersScreen(
                 pendingDeleteNode = null
             },
             onDismiss = { pendingDeleteNode = null },
+        )
+    }
+
+    pendingDeleteChain?.let { chain ->
+        ConfirmDeleteDialog(
+            title = "Удалить цепочку?",
+            message = "Цепочка «${chain.name.ifBlank { "Цепочка" }}» будет удалена.",
+            onConfirm = {
+                onDeleteProxyChain(chain.id)
+                pendingDeleteChain = null
+            },
+            onDismiss = { pendingDeleteChain = null },
+        )
+    }
+
+    if (showChainDialog) {
+        AddChainDialog(
+            nodes = stored.nodes,
+            onCreate = { name, entryId, exitId ->
+                val ok = onAddProxyChain(name, entryId, exitId)
+                if (ok) showChainDialog = false
+                ok
+            },
+            onDismiss = { showChainDialog = false },
         )
     }
 }
@@ -902,12 +1074,13 @@ private fun ConfirmDeleteDialog(
                 .padding(18.dp),
             contentAlignment = Alignment.Center,
         ) {
-            FrostedCard(
-                modifier = Modifier.widthIn(max = 420.dp),
-                radius = 24.dp,
-                isModal = true,
-                contentPadding = PaddingValues(18.dp),
-            ) {
+            PredictiveBackDialogContainer(onDismiss = onDismiss) {
+                FrostedCard(
+                    modifier = Modifier.widthIn(max = 420.dp),
+                    radius = 24.dp,
+                    isModal = true,
+                    contentPadding = PaddingValues(18.dp),
+                ) {
                 Text(
                     text = title,
                     fontFamily = UnboundedFamily,
@@ -948,6 +1121,7 @@ private fun ConfirmDeleteDialog(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -979,6 +1153,7 @@ private fun AddImportDialog(
                 .padding(18.dp),
             contentAlignment = Alignment.Center,
         ) {
+            PredictiveBackDialogContainer(onDismiss = onDismiss) {
             FrostedCard(
                 modifier = Modifier
                     .widthIn(max = 540.dp)
@@ -1102,6 +1277,182 @@ private fun AddImportDialog(
                             modifier = Modifier.weight(1.3f),
                         ) {
                             Text(if (mode == 0) "Подключить" else "Импортировать", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddChainDialog(
+    nodes: List<ServerNode>,
+    onCreate: (name: String, entryNodeId: String, exitNodeId: String) -> Boolean,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    val haptics = LocalAstatHaptics.current
+    var chainName by rememberSaveable { mutableStateOf("") }
+    var entryId by rememberSaveable { mutableStateOf(nodes.firstOrNull()?.id.orEmpty()) }
+    var exitId by rememberSaveable { mutableStateOf(nodes.firstOrNull { it.id != entryId }?.id.orEmpty()) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val safeEntryId = if (nodes.any { it.id == entryId }) entryId else nodes.firstOrNull()?.id.orEmpty()
+    val exitOptions = remember(nodes, safeEntryId) { nodes.filter { it.id != safeEntryId } }
+    val safeExitId = if (exitOptions.any { it.id == exitId }) exitId else exitOptions.firstOrNull()?.id.orEmpty()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .imePadding()
+                .padding(18.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            PredictiveBackDialogContainer(onDismiss = onDismiss) {
+                FrostedCard(
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .heightIn(max = 620.dp),
+                    radius = 24.dp,
+                    isModal = true,
+                    contentPadding = PaddingValues(18.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Новая цепочка",
+                            fontFamily = UnboundedFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            color = colors.text1,
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = colors.text2)
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = chainName,
+                            onValueChange = {
+                                chainName = it
+                                errorText = null
+                            },
+                            singleLine = true,
+                            label = { Text("Название цепочки", fontFamily = GolosFamily, fontSize = 12.sp) },
+                            placeholder = { Text("Например: Мост EU → US", fontSize = 12.sp, color = colors.textMuted) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = colors.input,
+                                unfocusedContainerColor = colors.input,
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.glassBorder,
+                                focusedTextColor = colors.text1,
+                                unfocusedTextColor = colors.text1,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SectionLabel("Вход (первый шаг)")
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            nodes.take(12).forEach { node ->
+                                val selected = node.id == safeEntryId
+                                FrostedNested(
+                                    radius = 12.dp,
+                                    selected = selected,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    onClick = {
+                                        entryId = node.id
+                                        if (exitId == node.id) {
+                                            exitId = nodes.firstOrNull { it.id != node.id }?.id.orEmpty()
+                                        }
+                                        errorText = null
+                                    },
+                                ) {
+                                    Text(
+                                        text = "${Formatters.countryFlagEmoji(node.countryCode)} ${Formatters.cleanNodeName(node.name, node.countryCode)}",
+                                        fontFamily = GolosFamily,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = colors.text1,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        SectionLabel("Выход (конечный сервер)")
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            exitOptions.take(12).forEach { node ->
+                                val selected = node.id == safeExitId
+                                FrostedNested(
+                                    radius = 12.dp,
+                                    selected = selected,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    onClick = {
+                                        exitId = node.id
+                                        errorText = null
+                                    },
+                                ) {
+                                    Text(
+                                        text = "${Formatters.countryFlagEmoji(node.countryCode)} ${Formatters.cleanNodeName(node.name, node.countryCode)}",
+                                        fontFamily = GolosFamily,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = colors.text1,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        errorText?.let {
+                            Text(it, fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.danger)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Отмена", fontFamily = GolosFamily, color = colors.text1)
+                            }
+                            Button(
+                                enabled = safeEntryId.isNotBlank() && safeExitId.isNotBlank() && safeEntryId != safeExitId,
+                                onClick = {
+                                    haptics.tap()
+                                    val entryName = nodes.firstOrNull { it.id == safeEntryId }
+                                        ?.let { Formatters.cleanNodeName(it.name, it.countryCode) } ?: "Вход"
+                                    val exitName = nodes.firstOrNull { it.id == safeExitId }
+                                        ?.let { Formatters.cleanNodeName(it.name, it.countryCode) } ?: "Выход"
+                                    val finalName = chainName.trim().ifBlank { "$entryName → $exitName" }
+                                    if (!onCreate(finalName, safeEntryId, safeExitId)) {
+                                        errorText = "Не удалось создать цепочку (проверьте выбранные серверы)"
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                modifier = Modifier.weight(1.2f),
+                            ) {
+                                Text("Создать", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

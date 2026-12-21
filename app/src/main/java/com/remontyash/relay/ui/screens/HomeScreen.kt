@@ -101,9 +101,11 @@ import com.remontyash.relay.ui.components.FrostedChip
 import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedToggle
 import com.remontyash.relay.ui.components.LocalAstatWidthClass
+import com.remontyash.relay.ui.components.LocalEffectiveGraphicsQuality
 import com.remontyash.relay.ui.components.LumenPingMeter
 import com.remontyash.relay.ui.components.SectionLabel
 import com.remontyash.relay.ui.components.StatusStateCard
+import com.remontyash.relay.ui.components.WavyProgressIndicator
 import com.remontyash.relay.ui.components.bounceClickable
 import com.remontyash.relay.ui.haptics.HapticKind
 import com.remontyash.relay.ui.haptics.LocalAstatHaptics
@@ -215,8 +217,9 @@ fun HomeScreen(
         }
     }
 
+    val effectiveQuality = LocalEffectiveGraphicsQuality.current
     var breathPhase by remember { mutableFloatStateOf(0f) }
-    val animateBreath = isConnected && settings.graphicsQuality != GraphicsQuality.LITE
+    val animateBreath = isConnected && effectiveQuality != GraphicsQuality.LITE
     LaunchedEffect(lifecycleOwner, animateBreath) {
         if (!animateBreath) {
             breathPhase = 0f
@@ -537,6 +540,20 @@ fun HomeScreen(
                         contentDescription = "Перезапустить ядро",
                         tint = if (stored.nodes.isNotEmpty()) colors.text1 else colors.textMuted,
                         modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = isTransitioning,
+                enter = expandVertically(AstatMotion.spatialFast()) + fadeIn(AstatMotion.effectsFast()),
+                exit = shrinkVertically(AstatMotion.spatialFast()) + fadeOut(tween(110)),
+            ) {
+                Column {
+                    Spacer(Modifier.height(10.dp))
+                    WavyProgressIndicator(
+                        color = if (connState == ConnectionState.Connecting) colors.warn else colors.accent,
+                        trackColor = colors.item,
                     )
                 }
             }

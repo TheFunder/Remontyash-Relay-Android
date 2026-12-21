@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -48,6 +50,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -56,12 +60,15 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -88,6 +95,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -107,6 +116,7 @@ import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.GeoDatabaseStatus
 import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.LogEntry
+import com.remontyash.relay.data.PerfProfile
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.StoredRelayState
 import com.remontyash.relay.data.TunStackMode
@@ -117,8 +127,10 @@ import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedPillSwitch
 import com.remontyash.relay.ui.components.FrostedToggle
 import com.remontyash.relay.ui.components.LocalAstatWidthClass
+import com.remontyash.relay.ui.components.PredictiveBackDialogContainer
 import com.remontyash.relay.ui.components.SectionLabel
 import com.remontyash.relay.ui.components.StatusStateCard
+import com.remontyash.relay.ui.components.WavyProgressIndicator
 import com.remontyash.relay.ui.components.bounceClickable
 import com.remontyash.relay.ui.haptics.HapticKind
 import com.remontyash.relay.ui.haptics.LocalAstatHaptics
@@ -166,6 +178,34 @@ private val RULE_ACTION_OPTIONS = listOf(
     "REJECT" to "REJECT",
 )
 
+private fun validateCustomDohUrlUi(raw: String): String? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("https://", ignoreCase = true)) {
+        return "Укажите адрес с https://"
+    }
+    if (trimmed.any { it.isWhitespace() || it.code < 0x20 }) {
+        return "Адрес содержит недопустимые символы"
+    }
+    val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return "Некорректный адрес DoH"
+    if (!parsed.userInfo.isNullOrEmpty()) return "Учётные данные в URL запрещены"
+    val host = parsed.host?.lowercase()?.trim('[', ']').orEmpty()
+    if (host.isBlank()) return "Укажите домен или IP сервера DoH"
+    val blockedHost = host == "localhost" ||
+        host.endsWith(".local") ||
+        host == "metadata.google.internal" ||
+        host == "0.0.0.0" ||
+        host == "127.0.0.1" ||
+        host.startsWith("127.") ||
+        host.startsWith("169.254.") ||
+        host == "::1" ||
+        host == "::" ||
+        host.startsWith("::ffff:127.") ||
+        host.startsWith("::ffff:169.254.") ||
+        host == "::ffff:0.0.0.0"
+    if (blockedHost) return "Локальные и служебные адреса DoH запрещены"
+    return null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -174,6 +214,7 @@ fun SettingsScreen(
     updatingGeo: Boolean,
     coreVersion: String,
     logsFlow: StateFlow<List<LogEntry>>,
+    effectiveGraphicsQuality: GraphicsQuality = GraphicsQuality.BALANCED,
     onSetDarkMode: (Boolean) -> Unit,
     onSetBackdropPreset: (BackdropPreset) -> Unit,
     onSetBackdropIntensity: (Int) -> Unit,
@@ -188,6 +229,7 @@ fun SettingsScreen(
     onSetAutoFailover: (Boolean) -> Unit,
     onSetRoutingMode: (RoutingMode) -> Unit,
     onSetTunStack: (TunStackMode) -> Unit,
+    onSetPerfProfile: (PerfProfile) -> Unit = {},
     onSetIpv6: (Boolean) -> Unit,
     onSetBypassLan: (Boolean) -> Unit,
     onSetSendDeviceIdentity: (Boolean) -> Unit = {},
@@ -196,10 +238,13 @@ fun SettingsScreen(
     onSetDnsPreset: (String) -> Unit = {},
     onSetCustomDnsUrl: (String) -> Unit = {},
     onSetFakeIpEnabled: (Boolean) -> Unit = {},
+    onSetUseMrsRules: (Boolean) -> Unit = {},
     onSetClientFingerprint: (String) -> Unit = {},
     onSetAutoFastestEnabled: (Boolean) -> Unit = {},
     onAddCustomRule: (String) -> Boolean = { false },
     onRemoveCustomRule: (String) -> Unit = {},
+    onExportBackup: (Uri, String) -> Unit = { _, _ -> },
+    onImportBackup: (Uri, String) -> Unit = { _, _ -> },
     onUpdateGeo: () -> Unit,
     onOpenSplitTunneling: () -> Unit,
     modifier: Modifier = Modifier,
@@ -212,6 +257,14 @@ fun SettingsScreen(
     val s = stored.settings
     var section by rememberSaveable { mutableIntStateOf(0) } // 0=UI, 1=Network, 2=Core/Geo
     var showLogsModal by rememberSaveable { mutableStateOf(false) }
+    var pendingBackupExportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingBackupImportUri by remember { mutableStateOf<Uri?>(null) }
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri -> if (uri != null) pendingBackupExportUri = uri }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) pendingBackupImportUri = uri }
     val logs by logsFlow.collectAsStateWithLifecycle()
     val updateState by AppUpdater.state.collectAsStateWithLifecycle()
     val updateStatusLabel by AppUpdater.lastStatus.collectAsStateWithLifecycle()
@@ -414,7 +467,19 @@ fun SettingsScreen(
 
                                 Spacer(Modifier.height(12.dp))
 
-                                SectionLabel("Графика фона")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    SectionLabel("Графика фона")
+                                    if (s.graphicsQuality == GraphicsQuality.AUTO) {
+                                        FrostedChip(
+                                            text = "Авто · ${effectiveGraphicsQuality.label}",
+                                            accented = true,
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                     FrostedPillSwitch(
@@ -637,8 +702,9 @@ fun SettingsScreen(
                                         Button(
                                             onClick = {
                                                 val trimmed = customDnsInput.trim()
-                                                if (!trimmed.startsWith("https://", ignoreCase = true)) {
-                                                    dnsInputError = "Укажите адрес с https://"
+                                                val err = validateCustomDohUrlUi(trimmed)
+                                                if (err != null) {
+                                                    dnsInputError = err
                                                 } else {
                                                     dnsInputError = null
                                                     haptics.tap(view)
@@ -683,6 +749,13 @@ fun SettingsScreen(
                                     subtitle = "Автоматическая группа url-test по минимальной задержке",
                                     checked = s.autoFastestEnabled,
                                     onCheckedChange = onSetAutoFastestEnabled,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                SettingToggleRow(
+                                    title = "Бинарные правила .mrs",
+                                    subtitle = "Меньше памяти и быстрая загрузка с откатом на .dat",
+                                    checked = s.useMrsRules,
+                                    onCheckedChange = onSetUseMrsRules,
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 SectionLabel("Свои правила (${s.customRules.size})")
@@ -795,6 +868,29 @@ fun SettingsScreen(
                                         onSelect = onSetTunStack,
                                     )
                                 }
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = "Профиль производительности",
+                                    fontFamily = GolosFamily,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.text1,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    FrostedPillSwitch(
+                                        options = PerfProfile.entries.map { it to it.label },
+                                        selected = s.perfProfile,
+                                        onSelect = onSetPerfProfile,
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = s.perfProfile.subtitle,
+                                    fontFamily = GolosFamily,
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted,
+                                )
                                 Spacer(Modifier.height(10.dp))
                                 SettingToggleRow(
                                     title = "Обход локальных сетей (LAN)",
@@ -956,6 +1052,14 @@ fun SettingsScreen(
 
                                 Spacer(Modifier.height(12.dp))
 
+                                if (updatingGeo) {
+                                    WavyProgressIndicator(
+                                        color = colors.accent,
+                                        trackColor = colors.item,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                }
+
                                 Button(
                                     onClick = {
                                         haptics.tap(view)
@@ -967,8 +1071,6 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     if (updatingGeo) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
-                                        Spacer(Modifier.width(8.dp))
                                         Text("Загрузка GeoIP & GeoSite...", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
                                     } else {
                                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -996,6 +1098,49 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         style = TextStyle(fontFeatureSettings = "tnum"),
                                     )
+                                }
+                            }
+
+                            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                                SectionLabel("Резервная копия (.astatbak)")
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Шифрование PBKDF2-HMAC-SHA256 + AES-256-GCM с парольной фразой. Совместимо между устройствами.",
+                                    fontFamily = GolosFamily,
+                                    fontSize = 11.5.sp,
+                                    color = colors.text2,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            haptics.tap(view)
+                                            exportBackupLauncher.launch("astat-backup.astatbak")
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Экспорт", fontFamily = GolosFamily, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            haptics.tap(view)
+                                            importBackupLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = colors.control, contentColor = colors.text1),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Импорт", fontFamily = GolosFamily, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    }
                                 }
                             }
 
@@ -1049,6 +1194,166 @@ fun SettingsScreen(
             onClear = { RelayVpnService.clearLogs() },
             onDismiss = { showLogsModal = false },
         )
+    }
+
+    pendingBackupExportUri?.let { uri ->
+        BackupPassphraseDialog(
+            isExport = true,
+            onConfirm = { pass ->
+                onExportBackup(uri, pass)
+                pendingBackupExportUri = null
+            },
+            onDismiss = { pendingBackupExportUri = null },
+        )
+    }
+
+    pendingBackupImportUri?.let { uri ->
+        BackupPassphraseDialog(
+            isExport = false,
+            onConfirm = { pass ->
+                onImportBackup(uri, pass)
+                pendingBackupImportUri = null
+            },
+            onDismiss = { pendingBackupImportUri = null },
+        )
+    }
+}
+
+@Composable
+private fun BackupPassphraseDialog(
+    isExport: Boolean,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    val haptics = LocalAstatHaptics.current
+    var pass by remember { mutableStateOf("") }
+    var confirmPass by remember { mutableStateOf("") }
+    var reveal by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .imePadding()
+                .padding(18.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            PredictiveBackDialogContainer(onDismiss = onDismiss) {
+                FrostedCard(
+                    modifier = Modifier.widthIn(max = 440.dp),
+                    radius = 24.dp,
+                    isModal = true,
+                    contentPadding = PaddingValues(18.dp),
+                ) {
+                    Text(
+                        text = if (isExport) "Экспорт копии" else "Импорт копии",
+                        fontFamily = UnboundedFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        color = colors.text1,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (isExport) {
+                            "Задайте надёжную парольную фразу (минимум 6 символов). Без неё расшифровать файл невозможно."
+                        } else {
+                            "Введите парольную фразу от выбранного файла .astatbak."
+                        },
+                        fontFamily = GolosFamily,
+                        fontSize = 12.5.sp,
+                        color = colors.text2,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    val tfColors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.input,
+                        unfocusedContainerColor = colors.input,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.glassBorder,
+                        focusedTextColor = colors.text1,
+                        unfocusedTextColor = colors.text1,
+                    )
+                    OutlinedTextField(
+                        value = pass,
+                        onValueChange = {
+                            pass = it
+                            error = null
+                        },
+                        singleLine = true,
+                        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                        label = { Text("Парольная фраза", fontFamily = GolosFamily, fontSize = 12.sp) },
+                        trailingIcon = {
+                            IconButton(onClick = { reveal = !reveal }) {
+                                Icon(
+                                    imageVector = if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (reveal) "Скрыть" else "Показать",
+                                    tint = colors.textMuted,
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (isExport) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = confirmPass,
+                            onValueChange = {
+                                confirmPass = it
+                                error = null
+                            },
+                            singleLine = true,
+                            visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                            label = { Text("Повторите фразу", fontFamily = GolosFamily, fontSize = 12.sp) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    error?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, fontFamily = GolosFamily, fontSize = 11.5.sp, color = colors.danger)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Отмена", fontFamily = GolosFamily, color = colors.text1)
+                        }
+                        Button(
+                            onClick = {
+                                when {
+                                    isExport && pass.length < 6 -> error = "Минимум 6 символов"
+                                    isExport && pass != confirmPass -> error = "Фразы не совпадают"
+                                    pass.isEmpty() -> error = "Введите парольную фразу"
+                                    else -> {
+                                        haptics.tap()
+                                        onConfirm(pass)
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                            modifier = Modifier.weight(1.2f),
+                        ) {
+                            Text(if (isExport) "Сохранить" else "Расшифровать", fontFamily = GolosFamily, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1312,6 +1617,7 @@ private fun LogsModal(
                 .padding(14.dp),
             contentAlignment = Alignment.Center,
         ) {
+            PredictiveBackDialogContainer(onDismiss = onDismiss) {
             FrostedCard(
                 modifier = Modifier
                     .widthIn(max = 620.dp)
@@ -1460,6 +1766,7 @@ private fun LogsModal(
                         }
                     }
                 }
+            }
             }
         }
     }

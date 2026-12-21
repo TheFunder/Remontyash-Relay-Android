@@ -1,6 +1,8 @@
 package com.remontyash.relay.core
 
+import com.remontyash.relay.data.PerfProfile
 import com.remontyash.relay.data.Protocol
+import com.remontyash.relay.data.ProxyChain
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.ServerNode
 import kotlinx.serialization.json.Json
@@ -10,6 +12,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.util.Locale
+
+data class TunProfileParams(
+    val mtu: Int,
+    val gso: Boolean,
+    val gsoMaxSize: Int,
+    val keepAliveInterval: Int,
+    val tcpConcurrent: Boolean,
+)
 
 data class BuiltCitrusConfig(
     val yaml: String,
@@ -160,6 +170,68 @@ object CitrusConfigBuilder {
         return "$type,$value,$action"
     }
 
+    fun tunParamsFor(profile: PerfProfile): TunProfileParams = when (profile) {
+        PerfProfile.BALANCED -> TunProfileParams(
+            mtu = 1500,
+            gso = true,
+            gsoMaxSize = 65536,
+            keepAliveInterval = 30,
+            tcpConcurrent = true,
+        )
+        PerfProfile.LOW_LATENCY -> TunProfileParams(
+            mtu = 1420,
+            gso = true,
+            gsoMaxSize = 65536,
+            keepAliveInterval = 15,
+            tcpConcurrent = true,
+        )
+        PerfProfile.THROUGHPUT -> TunProfileParams(
+            mtu = 9000,
+            gso = true,
+            gsoMaxSize = 65536,
+            keepAliveInterval = 60,
+            tcpConcurrent = true,
+        )
+    }
+
+    /**
+     * Validates a multi-hop proxy chain, rejecting self-loops, missing nodes,
+     * duplicate edges, and cycles in the existing chain graph.
+     * Returns an error message string on failure, or `null` when valid.
+     */
+    fun validateProxyChain(
+        name: String,
+        entryNodeId: String,
+        exitNodeId: String,
+        existingNodeIds: Set<String>,
+        existingChains: List<ProxyChain>,
+    ): String? {
+        if (name.trim().isEmpty()) return "Укажите название цепочки"
+        if (entryNodeId.isBlank() || exitNodeId.isBlank()) return "Выберите оба сервера цепочки"
+        if (entryNodeId == exitNodeId) return "Вход и выход цепочки должны различаться"
+        if (entryNodeId !in existingNodeIds || exitNodeId !in existingNodeIds) {
+            return "Один из выбранных серверов не найден"
+        }
+        if (existingChains.any { it.entryNodeId == entryNodeId && it.exitNodeId == exitNodeId }) {
+            return "Такая цепочка уже существует"
+        }
+        // Detect directed cycle: adding entry -> exit creates a cycle if exit can already reach entry.
+        val adj = HashMap<String, MutableList<String>>()
+        for (c in existingChains) {
+            adj.getOrPut(c.entryNodeId) { mutableListOf() }.add(c.exitNodeId)
+        }
+        val stack = ArrayDeque<String>()
+        val visited = HashSet<String>()
+        stack.addLast(exitNodeId)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            if (cur == entryNodeId) return "Цепочка образует цикл маршрутизации"
+            if (!visited.add(cur)) continue
+            adj[cur]?.forEach { stack.addLast(it) }
+        }
+        return null
+    }
+
     fun buildConfig(
         selected: ServerNode,
         allNodes: List<ServerNode>,
@@ -175,6 +247,10 @@ object CitrusConfigBuilder {
         autoFastestEnabled: Boolean = false,
         adblockEnabled: Boolean = false,
         customRules: List<String> = emptyList(),
+        perfProfile: PerfProfile = PerfProfile.BALANCED,
+        useMrsRules: Boolean = true,
+        hasLocalRuMrs: Boolean = false,
+        proxyChains: List<ProxyChain> = emptyList(),
     ): BuiltCitrusConfig {
         val ordered = buildList {
             add(selected)
@@ -183,8 +259,10 @@ object CitrusConfigBuilder {
 
         val usedNamesLower = linkedSetOf<String>().apply { addAll(RESERVED_PROXY_NAMES) }
         val idToName = linkedMapOf<String, String>()
+        val nodeById = linkedMapOf<String, ServerNode>()
         val proxiesList = mutableListOf<JsonObject>()
         val proxyNames = mutableListOf<JsonElement>()
+        val autoNodeNames = mutableListOf<JsonElement>()
 
         for (node in ordered) {
             if (idToName.containsKey(node.id)) continue
@@ -203,14 +281,44 @@ object CitrusConfigBuilder {
                 suffix++
             }
             proxiesList.add(nodeToProxyObject(node, candidate, rejectInsecureTls = rejectInsecureTls))
-            proxyNames.add(JsonPrimitive(candidate))
+            val nameEl = JsonPrimitive(candidate)
+            proxyNames.add(nameEl)
+            autoNodeNames.add(nameEl)
             idToName[node.id] = candidate
+            nodeById[node.id] = node
         }
 
         require(proxiesList.isNotEmpty()) {
             "В профиле нет поддерживаемых серверов (vmess не поддерживается)"
         }
 
+        // Emit validated multi-hop ProxyChain entries using dialer-proxy (cycle-guarded).
+        val acceptedChains = mutableListOf<ProxyChain>()
+        for (chain in proxyChains) {
+            if (validateProxyChain(chain.name, chain.entryNodeId, chain.exitNodeId, nodeById.keys, acceptedChains) != null) {
+                continue
+            }
+            val entryName = idToName[chain.entryNodeId] ?: continue
+            val exitNode = nodeById[chain.exitNodeId] ?: continue
+            val baseChainName = chain.name.trim()
+            var candidate = baseChainName
+            var suffix = 2
+            while (!usedNamesLower.add(candidate.lowercase(Locale.ROOT))) {
+                candidate = "$baseChainName #$suffix"
+                suffix++
+            }
+            val baseObj = nodeToProxyObject(exitNode, candidate, rejectInsecureTls = rejectInsecureTls)
+            val chainMap = linkedMapOf<String, JsonElement>()
+            chainMap.putAll(baseObj)
+            chainMap["name"] = JsonPrimitive(candidate)
+            chainMap["dialer-proxy"] = JsonPrimitive(entryName)
+            proxiesList.add(JsonObject(chainMap))
+            proxyNames.add(JsonPrimitive(candidate))
+            idToName[chain.id] = candidate
+            acceptedChains.add(chain)
+        }
+
+        val useMrsActive = useMrsRules && hasLocalRuMrs
         val rules = buildList {
             if (bypassLan) {
                 add(JsonPrimitive("IP-CIDR,127.0.0.0/8,DIRECT,no-resolve"))
@@ -235,16 +343,26 @@ object CitrusConfigBuilder {
             }
             when (routing) {
                 RoutingMode.ALL_EXCEPT_RU -> {
-                    add(JsonPrimitive("GEOSITE,category-ru,DIRECT"))
-                    add(JsonPrimitive("GEOIP,RU,DIRECT"))
+                    if (useMrsActive) {
+                        add(JsonPrimitive("RULE-SET,ru-direct,DIRECT"))
+                        add(JsonPrimitive("RULE-SET,ru-ip,DIRECT,no-resolve"))
+                    } else {
+                        add(JsonPrimitive("GEOSITE,category-ru,DIRECT"))
+                        add(JsonPrimitive("GEOIP,RU,DIRECT"))
+                    }
                     add(JsonPrimitive("MATCH,PROXY"))
                 }
                 RoutingMode.GLOBAL -> {
                     add(JsonPrimitive("MATCH,PROXY"))
                 }
                 RoutingMode.ONLY_RU -> {
-                    add(JsonPrimitive("GEOSITE,category-ru,PROXY"))
-                    add(JsonPrimitive("GEOIP,RU,PROXY"))
+                    if (useMrsActive) {
+                        add(JsonPrimitive("RULE-SET,ru-direct,PROXY"))
+                        add(JsonPrimitive("RULE-SET,ru-ip,PROXY,no-resolve"))
+                    } else {
+                        add(JsonPrimitive("GEOSITE,category-ru,PROXY"))
+                        add(JsonPrimitive("GEOIP,RU,PROXY"))
+                    }
                     add(JsonPrimitive("MATCH,DIRECT"))
                 }
             }
@@ -294,7 +412,7 @@ object CitrusConfigBuilder {
         )
 
         val proxyGroups = buildList {
-            val useAuto = autoFastestEnabled && proxyNames.size > 1
+            val useAuto = autoFastestEnabled && autoNodeNames.size > 1
             val selectMembers = if (useAuto) {
                 listOf(JsonPrimitive("AUTO")) + proxyNames
             } else {
@@ -318,18 +436,21 @@ object CitrusConfigBuilder {
                             "url" to JsonPrimitive("https://cp.cloudflare.com/generate_204"),
                             "interval" to JsonPrimitive(300),
                             "tolerance" to JsonPrimitive(50),
-                            "proxies" to JsonArray(proxyNames),
+                            "proxies" to JsonArray(autoNodeNames),
                         )
                     )
                 )
             }
         }
 
+        val tunParams = tunParamsFor(perfProfile)
         val root = linkedMapOf<String, JsonElement>(
             "allow-lan" to JsonPrimitive(false),
             "mode" to JsonPrimitive("rule"),
             "log-level" to JsonPrimitive(if (debugLogging) "info" else "warning"),
             "ipv6" to JsonPrimitive(ipv6),
+            "tcp-concurrent" to JsonPrimitive(tunParams.tcpConcurrent),
+            "keep-alive-interval" to JsonPrimitive(tunParams.keepAliveInterval),
             "unified-delay" to JsonPrimitive(true),
             "geodata-mode" to JsonPrimitive(true),
             "geodata-loader" to JsonPrimitive("memconservative"),
@@ -348,6 +469,28 @@ object CitrusConfigBuilder {
                 )
             ),
         )
+        if (useMrsActive) {
+            root["rule-providers"] = JsonObject(
+                mapOf(
+                    "ru-direct" to JsonObject(
+                        mapOf(
+                            "type" to JsonPrimitive("file"),
+                            "behavior" to JsonPrimitive("domain"),
+                            "format" to JsonPrimitive("mrs"),
+                            "path" to JsonPrimitive("./rules/ru-direct.mrs"),
+                        )
+                    ),
+                    "ru-ip" to JsonObject(
+                        mapOf(
+                            "type" to JsonPrimitive("file"),
+                            "behavior" to JsonPrimitive("ipcidr"),
+                            "format" to JsonPrimitive("mrs"),
+                            "path" to JsonPrimitive("./rules/ru-ip.mrs"),
+                        )
+                    ),
+                )
+            )
+        }
         val normalizedFp = clientFingerprint.trim().lowercase(Locale.ROOT)
         if (normalizedFp in VALID_CLIENT_FINGERPRINTS) {
             root["global-client-fingerprint"] = JsonPrimitive(normalizedFp)

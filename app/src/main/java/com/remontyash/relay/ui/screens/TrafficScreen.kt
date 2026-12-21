@@ -13,10 +13,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +41,12 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -71,6 +79,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.core.ErrorKind
 import com.remontyash.relay.data.AppTrafficRow
+import com.remontyash.relay.data.ConnectionItem
 import com.remontyash.relay.data.Formatters
 import com.remontyash.relay.data.InstalledAppInfo
 import com.remontyash.relay.data.SplitTunnelMode
@@ -84,6 +93,8 @@ import com.remontyash.relay.ui.components.FrostedToggle
 import com.remontyash.relay.ui.components.LocalAstatWidthClass
 import com.remontyash.relay.ui.components.SectionLabel
 import com.remontyash.relay.ui.components.StatusStateCard
+import com.remontyash.relay.ui.components.bounceClickable
+import com.remontyash.relay.ui.haptics.HapticKind
 import com.remontyash.relay.ui.haptics.LocalAstatHaptics
 import com.remontyash.relay.ui.theme.AstatMotion
 import com.remontyash.relay.ui.theme.GolosFamily
@@ -92,6 +103,7 @@ import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.ui.theme.UnboundedFamily
 import com.remontyash.relay.vpn.RelayRuntimeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
@@ -120,9 +132,14 @@ fun TrafficScreen(
     stored: StoredRelayState,
     runtimeFlow: StateFlow<RelayRuntimeState>,
     installedApps: List<InstalledAppInfo>,
+    connections: List<ConnectionItem> = emptyList(),
     initialSubTab: Int = 0,
     onSetSplitMode: (SplitTunnelMode) -> Unit,
     onToggleAppSplit: (String) -> Unit,
+    onRefreshConnections: () -> Unit = {},
+    onCloseConnection: (String) -> Unit = {},
+    onCloseAllConnections: () -> Unit = {},
+    onAddCustomRule: (String) -> Boolean = { false },
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRelayColors.current
@@ -147,12 +164,13 @@ fun TrafficScreen(
                 color = colors.text1,
             )
             Spacer(Modifier.height(10.dp))
-            FrostedPillSwitch(
-                options = listOf(0 to "Статистика", 1 to "Split-Tunneling"),
-                selected = subTab,
-                onSelect = { subTab = it },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FrostedPillSwitch(
+                    options = listOf(0 to "Статистика", 1 to "Соединения", 2 to "Split-Tunneling"),
+                    selected = subTab,
+                    onSelect = { subTab = it },
+                )
+            }
             Spacer(Modifier.height(10.dp))
 
             AnimatedContent(
@@ -161,16 +179,263 @@ fun TrafficScreen(
                 modifier = Modifier.fillMaxSize(),
                 label = "traffic_subtab",
             ) { activeSub ->
-                if (activeSub == 0) {
-                    TrafficStatsSection(runtimeFlow = runtimeFlow, modifier = Modifier.fillMaxSize())
-                } else {
-                    SplitTunnelingSection(
+                when (activeSub) {
+                    0 -> TrafficStatsSection(runtimeFlow = runtimeFlow, modifier = Modifier.fillMaxSize())
+                    1 -> LiveConnectionsSection(
+                        connections = connections,
+                        onRefresh = onRefreshConnections,
+                        onCloseConnection = onCloseConnection,
+                        onCloseAll = onCloseAllConnections,
+                        onAddCustomRule = onAddCustomRule,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    else -> SplitTunnelingSection(
                         stored = stored,
                         installedApps = installedApps,
                         onSetSplitMode = onSetSplitMode,
                         onToggleAppSplit = onToggleAppSplit,
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LiveConnectionsSection(
+    connections: List<ConnectionItem>,
+    onRefresh: () -> Unit,
+    onCloseConnection: (String) -> Unit,
+    onCloseAll: () -> Unit,
+    onAddCustomRule: (String) -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalRelayColors.current
+    val widthClass = LocalAstatWidthClass.current
+    val haptics = LocalAstatHaptics.current
+    val columns = if (widthClass == AstatWidthClass.COMPACT) 1 else 2
+    val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 108.dp else 24.dp
+    var query by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        onRefresh()
+        while (true) {
+            delay(2000L)
+            onRefresh()
+        }
+    }
+
+    val filtered = remember(connections, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) connections
+        else connections.filter { c ->
+            c.host.lowercase().contains(q) ||
+                c.destinationIp.lowercase().contains(q) ||
+                c.rule.lowercase().contains(q) ||
+                c.process.lowercase().contains(q) ||
+                c.chains.any { it.lowercase().contains(q) }
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = bottomInset),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(span = { GridItemSpan(columns) }) {
+            FrostedCard(radius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SectionLabel("Активные соединения (${filtered.size})")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                onRefresh()
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Обновить", tint = colors.text1, modifier = Modifier.size(18.dp))
+                        }
+                        if (connections.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    haptics.tap()
+                                    onCloseAll()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.danger.copy(alpha = 0.16f),
+                                    contentColor = colors.danger,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text("Закрыть все", fontFamily = GolosFamily, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("Поиск по домену, IP, правилу, процессу...", fontFamily = GolosFamily, fontSize = 12.5.sp, color = colors.textMuted) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(17.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Очистить", tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.input,
+                        unfocusedContainerColor = colors.input,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.glassBorder,
+                        focusedTextColor = colors.text1,
+                        unfocusedTextColor = colors.text1,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item(span = { GridItemSpan(columns) }) {
+                StatusStateCard(
+                    title = if (connections.isEmpty()) "Нет активных сокетов" else "Ничего не найдено",
+                    message = if (connections.isEmpty()) {
+                        "Подключите ${AppBrand.NAME} — здесь появятся живые соединения и быстрые правила."
+                    } else {
+                        "По текущему запросу активных соединений нет."
+                    },
+                    kind = ErrorKind.EMPTY,
+                    icon = Icons.Default.Lan,
+                )
+            }
+        } else {
+            items(filtered, key = { it.id }) { item ->
+                val targetLabel = item.host.ifBlank { item.destinationIp.ifBlank { "—" } }
+                val ruleTarget = if (item.host.isNotBlank()) {
+                    "DOMAIN-SUFFIX,${item.host}"
+                } else if (item.destinationIp.isNotBlank()) {
+                    val suffix = if (item.destinationIp.contains(':')) "/128" else "/32"
+                    "IP-CIDR,${item.destinationIp}$suffix"
+                } else {
+                    ""
+                }
+                FrostedNested(
+                    radius = 18.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = AstatMotion.effectsFast(),
+                        placementSpec = AstatMotion.spatialDefault(),
+                        fadeOutSpec = AstatMotion.effectsFast(),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = targetLabel,
+                                fontFamily = MonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = colors.text1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val meta = buildString {
+                                if (item.process.isNotBlank()) append("${item.process} • ")
+                                if (item.destinationIp.isNotBlank() && item.host.isNotBlank()) append("${item.destinationIp} • ")
+                                append("↓ ${Formatters.formatBytes(item.downloadBytes)}  ↑ ${Formatters.formatBytes(item.uploadBytes)}")
+                            }
+                            Text(
+                                text = meta,
+                                fontFamily = MonoFamily,
+                                fontSize = 10.sp,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                onCloseConnection(item.id)
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Закрыть соединение",
+                                tint = colors.danger,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        FrostedChip(text = item.network.uppercase().ifBlank { "TCP" })
+                        if (item.rule.isNotBlank()) FrostedChip(text = item.rule)
+                        if (item.chains.isNotEmpty()) {
+                            FrostedChip(text = item.chains.joinToString(" → "), accented = true)
+                        }
+                    }
+                    if (ruleTarget.isNotBlank()) {
+                        Spacer(Modifier.height(7.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            listOf("DIRECT", "PROXY", "REJECT").forEach { action ->
+                                val tint = when (action) {
+                                    "DIRECT" -> colors.pingOk
+                                    "REJECT" -> colors.danger
+                                    else -> colors.accent
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(tint.copy(alpha = 0.14f))
+                                        .border(0.75.dp, tint.copy(alpha = 0.34f), RoundedCornerShape(8.dp))
+                                        .bounceClickable(scaleTarget = 0.94f, hapticKind = HapticKind.TICK) {
+                                            onAddCustomRule("$ruleTarget,$action")
+                                        }
+                                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = "+ $action",
+                                        fontFamily = MonoFamily,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tint,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

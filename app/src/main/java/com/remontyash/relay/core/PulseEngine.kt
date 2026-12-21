@@ -1,5 +1,6 @@
 package com.remontyash.relay.core
 
+import com.remontyash.relay.data.LeakAuditResult
 import com.remontyash.relay.data.RoutingMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +20,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
@@ -424,6 +429,144 @@ object PulseEngine {
                 detail = "Недоступно",
             )
         }
+    }
+
+    internal const val STUN_MAGIC_COOKIE = 0x2112A442
+    private val stunRandom = SecureRandom()
+
+    /** Builds a raw 20-byte RFC 5389 STUN Binding Request. */
+    internal fun buildStunBindingRequest(txId: ByteArray = ByteArray(12).also(stunRandom::nextBytes)): ByteArray {
+        require(txId.size == 12) { "STUN transaction ID must be 12 bytes" }
+        val packet = ByteArray(20)
+        // Message Type: 0x0001 (Binding Request)
+        packet[0] = 0x00
+        packet[1] = 0x01
+        // Message Length: 0x0000 (no attributes)
+        packet[2] = 0x00
+        packet[3] = 0x00
+        // Magic Cookie: 0x2112A442
+        packet[4] = 0x21
+        packet[5] = 0x12
+        packet[6] = 0xA4.toByte()
+        packet[7] = 0x42
+        System.arraycopy(txId, 0, packet, 8, 12)
+        return packet
+    }
+
+    /** Parses XOR-MAPPED-ADDRESS (0x0020) or MAPPED-ADDRESS (0x0001) from a STUN Binding Response. */
+    internal fun parseStunMappedAddress(packet: ByteArray, length: Int, txId: ByteArray): String? {
+        if (length < 20 || txId.size != 12) return null
+        val msgType = ((packet[0].toInt() and 0xFF) shl 8) or (packet[1].toInt() and 0xFF)
+        if (msgType != 0x0101) return null // Binding Success Response
+        val msgLen = ((packet[2].toInt() and 0xFF) shl 8) or (packet[3].toInt() and 0xFF)
+        if (20 + msgLen > length) return null
+        val cookie = ((packet[4].toInt() and 0xFF) shl 24) or
+            ((packet[5].toInt() and 0xFF) shl 16) or
+            ((packet[6].toInt() and 0xFF) shl 8) or
+            (packet[7].toInt() and 0xFF)
+        if (cookie != STUN_MAGIC_COOKIE) return null
+        for (i in 0 until 12) {
+            if (packet[8 + i] != txId[i]) return null
+        }
+
+        val end = 20 + msgLen
+        var pos = 20
+        var fallbackAddr: String? = null
+        while (pos + 4 <= end) {
+            val attrType = ((packet[pos].toInt() and 0xFF) shl 8) or (packet[pos + 1].toInt() and 0xFF)
+            val attrLen = ((packet[pos + 2].toInt() and 0xFF) shl 8) or (packet[pos + 3].toInt() and 0xFF)
+            pos += 4
+            if (pos + attrLen > end) break
+            if ((attrType == 0x0020 || attrType == 0x0001) && attrLen >= 8) {
+                val family = packet[pos + 1].toInt() and 0xFF
+                val xor = attrType == 0x0020
+                val addr = when (family) {
+                    0x01 -> {
+                        val raw = ByteArray(4) { idx ->
+                            val b = packet[pos + 4 + idx].toInt() and 0xFF
+                            if (xor) (b xor (packet[4 + idx].toInt() and 0xFF)).toByte() else b.toByte()
+                        }
+                        runCatching { InetAddress.getByAddress(raw).hostAddress }.getOrNull()
+                    }
+                    0x02 -> if (attrLen >= 20) {
+                        val mask = ByteArray(16).also { m ->
+                            System.arraycopy(packet, 4, m, 0, 4)
+                            System.arraycopy(txId, 0, m, 4, 12)
+                        }
+                        val raw = ByteArray(16) { idx ->
+                            val b = packet[pos + 4 + idx].toInt() and 0xFF
+                            if (xor) (b xor (mask[idx].toInt() and 0xFF)).toByte() else b.toByte()
+                        }
+                        runCatching { InetAddress.getByAddress(raw).hostAddress }.getOrNull()
+                    } else null
+                    else -> null
+                }
+                if (addr != null) {
+                    if (xor) return addr
+                    if (fallbackAddr == null) fallbackAddr = addr
+                }
+            }
+            val padded = (attrLen + 3) and 3.inv()
+            pos += padded
+        }
+        return fallbackAddr
+    }
+
+    private fun queryStunServer(host: String, port: Int, timeoutMs: Int = 2000): String? = runCatching {
+        val txId = ByteArray(12).also(stunRandom::nextBytes)
+        val reqBytes = buildStunBindingRequest(txId)
+        val address = InetAddress.getByName(host)
+        DatagramSocket().use { socket ->
+            socket.soTimeout = timeoutMs
+            socket.send(DatagramPacket(reqBytes, reqBytes.size, address, port))
+            val recvBuf = ByteArray(512)
+            val resp = DatagramPacket(recvBuf, recvBuf.size)
+            socket.receive(resp)
+            parseStunMappedAddress(resp.data, resp.length, txId)
+        }
+    }.getOrNull()
+
+    private suspend fun fetchIpFromEndpoint(url: String): String? = try {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", AppBrand.userAgent(AppBrand.RELEASE_VERSION))
+            .build()
+        probeClient.executeCancellable(req).use { resp ->
+            if (!resp.isSuccessful) return null
+            val obj = JSONObject(readBodyCapped(resp).ifEmpty { "{}" })
+            obj.optString("ip").trim().takeIf { it.isNotEmpty() }
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** Runs a standalone leak audit (IPv4/IPv6 egress, raw RFC 5389 STUN UDP probe, DNS check, service matrix). */
+    suspend fun runLeakAudit(isConnected: Boolean): LeakAuditResult = withContext(Dispatchers.IO) {
+        val ipv4Def = async { fetchIpFromEndpoint("https://api.ipify.org?format=json") }
+        val ipv6Def = async { fetchIpFromEndpoint("https://api6.ipify.org?format=json") }
+        val stunCfDef = async { queryStunServer("stun.cloudflare.com", 3478) }
+        val stunGDef = async { queryStunServer("stun.l.google.com", 19302) }
+        val servicesDef = async { checkAllServices() }
+
+        val ipv4 = ipv4Def.await()
+        val ipv6 = ipv6Def.await()
+        val stunIps = listOfNotNull(stunCfDef.await(), stunGDef.await()).distinct()
+        val services = servicesDef.await()
+
+        val knownEgress = setOfNotNull(ipv4, ipv6)
+        val hasStunMismatch = isConnected && knownEgress.isNotEmpty() && stunIps.any { it !in knownEgress }
+        val dnsLeakWarning = isConnected && ipv4 == null && stunIps.isNotEmpty()
+        LeakAuditResult(
+            ipv4 = ipv4,
+            ipv6 = ipv6,
+            stunIps = stunIps,
+            hasLeak = hasStunMismatch,
+            dnsLeakWarning = dnsLeakWarning,
+            services = services,
+            checkedAt = System.currentTimeMillis() / 1000L,
+        )
     }
 
     private suspend fun checkAllServices(): List<ServiceCheck> = coroutineScope {

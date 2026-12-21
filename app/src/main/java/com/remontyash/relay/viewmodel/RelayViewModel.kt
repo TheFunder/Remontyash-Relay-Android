@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -12,17 +13,23 @@ import androidx.lifecycle.viewModelScope
 import com.github.kr328.clash.core.CitrusEngine
 import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.core.CitrusConfigBuilder
+import com.remontyash.relay.core.DevicePerfDetector
 import com.remontyash.relay.core.PulseEngine
 import com.remontyash.relay.core.PulseStage
 import com.remontyash.relay.core.PulseState
 import com.remontyash.relay.core.SubscriptionParser
 import com.remontyash.relay.data.AppSettings
 import com.remontyash.relay.data.BackdropPreset
+import com.remontyash.relay.data.BackupCrypto
+import com.remontyash.relay.data.ConnectionItem
 import com.remontyash.relay.data.ConnectionState
 import com.remontyash.relay.data.GeoDatabaseStatus
 import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.InstalledAppInfo
+import com.remontyash.relay.data.LeakAuditResult
 import com.remontyash.relay.data.MinigameRecords
+import com.remontyash.relay.data.PerfProfile
+import com.remontyash.relay.data.ProxyChain
 import com.remontyash.relay.data.RelayRepository
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.data.ServerNode
@@ -33,6 +40,10 @@ import com.remontyash.relay.data.TunStackMode
 import com.remontyash.relay.vpn.GeoDatabaseManager
 import com.remontyash.relay.vpn.RelayRuntimeState
 import com.remontyash.relay.vpn.RelayVpnService
+import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +55,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -109,10 +121,33 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val _pulseState = MutableStateFlow(PulseState())
     val pulseState: StateFlow<PulseState> = _pulseState.asStateFlow()
 
+    private val _detectedPerfTier = MutableStateFlow(GraphicsQuality.BALANCED)
+    val effectiveGraphicsQuality: StateFlow<GraphicsQuality> = combine(
+        _storedState.map { it.settings.graphicsQuality }.distinctUntilChanged(),
+        _detectedPerfTier,
+    ) { requested, detected ->
+        if (requested == GraphicsQuality.AUTO) detected else requested
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, GraphicsQuality.BALANCED)
+
+    private val _connections = MutableStateFlow<List<ConnectionItem>>(emptyList())
+    val connections: StateFlow<List<ConnectionItem>> = _connections.asStateFlow()
+
+    private val _leakAudit = MutableStateFlow<LeakAuditResult?>(null)
+    val leakAudit: StateFlow<LeakAuditResult?> = _leakAudit.asStateFlow()
+
+    private val _leakAuditRunning = MutableStateFlow(false)
+    val leakAuditRunning: StateFlow<Boolean> = _leakAuditRunning.asStateFlow()
+
+    private val backupJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
     private var pingJob: Job? = null
     private var subsJob: Job? = null
     private var geoJob: Job? = null
     private var pulseJob: Job? = null
+    private var leakAuditJob: Job? = null
     private val activeSubCall = AtomicReference<Call?>(null)
 
     @Volatile
@@ -122,6 +157,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            _detectedPerfTier.value = DevicePerfDetector.detect(getApplication())
             cachedCoreVersion = runCatching { CitrusEngine.coreVersion() }
                 .getOrNull()?.takeIf { it.isNotBlank() } ?: "Citrus"
             val loaded = repo.loadState()
@@ -141,6 +177,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             connectionState.collect { cs ->
                 if (cs == ConnectionState.Disconnected) {
                     _settingsChangedWhileConnected.value = false
+                    _connections.value = emptyList()
+                } else if (cs == ConnectionState.Connected) {
+                    refreshConnections()
                 }
             }
         }
@@ -259,7 +298,173 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         it.copy(backdropIntensity = 90, backdropHueShift = 0, backdropSaturation = 105, backdropSpeed = 100)
     }
     fun setHapticsEnabled(enabled: Boolean) = updateSettings { it.copy(hapticsEnabled = enabled) }
-    fun setGraphicsQuality(quality: GraphicsQuality) = updateSettings { it.copy(graphicsQuality = quality) }
+    fun setGraphicsQuality(quality: GraphicsQuality) {
+        if (quality == GraphicsQuality.AUTO) {
+            viewModelScope.launch(Dispatchers.IO) {
+                _detectedPerfTier.value = DevicePerfDetector.detect(getApplication())
+            }
+        }
+        updateSettings { it.copy(graphicsQuality = quality) }
+    }
+    fun setPerfProfile(profile: PerfProfile) = updateTunnelSetting { it.copy(perfProfile = profile) }
+    fun setUseMrsRules(enabled: Boolean) = updateTunnelSetting { it.copy(useMrsRules = enabled) }
+
+    fun addProxyChain(name: String, entryNodeId: String, exitNodeId: String): Boolean {
+        val st = _storedState.value
+        val nodeIds = st.nodes.mapTo(HashSet()) { it.id }
+        val err = CitrusConfigBuilder.validateProxyChain(
+            name = name,
+            entryNodeId = entryNodeId,
+            exitNodeId = exitNodeId,
+            existingNodeIds = nodeIds,
+            existingChains = st.settings.proxyChains,
+        )
+        if (err != null) {
+            _bannerMessage.value = err
+            return false
+        }
+        val chain = ProxyChain(
+            id = "chain-${UUID.randomUUID().toString().take(8)}",
+            name = name.trim(),
+            entryNodeId = entryNodeId,
+            exitNodeId = exitNodeId,
+        )
+        updateTunnelSetting { it.copy(proxyChains = it.proxyChains + chain) }
+        return true
+    }
+
+    fun deleteProxyChain(chainId: String) {
+        updateTunnelSetting { s ->
+            val nextSelected = if (s.selectedServerId == chainId) null else s.selectedServerId
+            s.copy(
+                proxyChains = s.proxyChains.filterNot { it.id == chainId },
+                selectedServerId = nextSelected,
+            )
+        }
+    }
+
+    fun refreshConnections() {
+        if (runtimeState.value.connectionState != ConnectionState.Connected) {
+            _connections.value = emptyList()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val snap = CitrusEngine.queryConnectionsSnapshot()
+            val mapped = snap.connections.map { conn ->
+                val meta = conn.metadata
+                val host = meta?.sniffHost?.takeIf { it.isNotBlank() }
+                    ?: meta?.host?.takeIf { it.isNotBlank() }
+                    ?: meta?.destinationIP.orEmpty()
+                ConnectionItem(
+                    id = conn.id,
+                    host = host,
+                    destinationIp = meta?.destinationIP.orEmpty(),
+                    network = meta?.network.orEmpty(),
+                    rule = listOfNotNull(
+                        conn.rule.takeIf { it.isNotBlank() },
+                        conn.rulePayload.takeIf { it.isNotBlank() },
+                    ).joinToString(": "),
+                    chains = conn.chains,
+                    uploadBytes = conn.upload,
+                    downloadBytes = conn.download,
+                    process = meta?.process?.takeIf { it.isNotBlank() }
+                        ?: meta?.processPath?.substringAfterLast('/').orEmpty(),
+                )
+            }
+            _connections.value = mapped
+        }
+    }
+
+    fun closeConnection(id: String) {
+        if (id.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            CitrusEngine.closeConnection(id)
+            refreshConnections()
+        }
+    }
+
+    fun closeAllConnections() {
+        viewModelScope.launch(Dispatchers.IO) {
+            CitrusEngine.closeAllConnections()
+            _connections.value = emptyList()
+        }
+    }
+
+    fun runLeakAudit() {
+        leakAuditJob?.cancel()
+        leakAuditJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
+            _leakAuditRunning.value = true
+            try {
+                val res = PulseEngine.runLeakAudit(isConnected = isTunnelActive())
+                _leakAudit.value = res
+            } catch (c: CancellationException) {
+                throw c
+            } catch (err: Throwable) {
+                _bannerMessage.value = "Ошибка проверки утечек: ${err.message ?: err.javaClass.simpleName}"
+            } finally {
+                if (leakAuditJob === currentJob) {
+                    _leakAuditRunning.value = false
+                }
+            }
+        }
+    }
+
+    fun exportBackup(uri: Uri, passphrase: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val snapshot = _storedState.value
+                val plain = backupJson.encodeToString(StoredRelayState.serializer(), snapshot)
+                    .toByteArray(StandardCharsets.UTF_8)
+                val encrypted = BackupCrypto.encrypt(plain, passphrase)
+                val out = getApplication<Application>().contentResolver.openOutputStream(uri)
+                    ?: error("Не удалось открыть файл для записи")
+                out.use { it.write(encrypted); it.flush() }
+            }
+            _bannerMessage.value = res.fold(
+                onSuccess = { "Зашифрованная резервная копия сохранена" },
+                onFailure = { "Ошибка экспорта: ${it.message ?: it.javaClass.simpleName}" },
+            )
+        }
+    }
+
+    fun importBackup(uri: Uri, passphrase: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val input = getApplication<Application>().contentResolver.openInputStream(uri)
+                    ?: error("Не удалось открыть файл резервной копии")
+                val bytes = input.use { stream ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n < 0) break
+                        total += n
+                        require(total <= BackupCrypto.MAX_BACKUP_BYTES) {
+                            "Файл резервной копии превышает допустимый размер"
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+                val plain = BackupCrypto.decrypt(bytes, passphrase)
+                val restored = backupJson.decodeFromString(
+                    StoredRelayState.serializer(),
+                    plain.toString(StandardCharsets.UTF_8),
+                )
+                persistMutex.withLock {
+                    repo.saveState(restored)
+                }
+                _storedState.value = restored
+                _detectedPerfTier.value = DevicePerfDetector.detect(getApplication())
+            }
+            _bannerMessage.value = res.fold(
+                onSuccess = { "Резервная копия успешно восстановлена" },
+                onFailure = { "Ошибка импорта: ${it.message ?: it.javaClass.simpleName}" },
+            )
+        }
+    }
     fun markVersionSeen(version: String) = updateSettings { it.copy(lastSeenVersion = version) }
     fun setAutoConnect(enabled: Boolean) = updateSettings { it.copy(autoConnectOnLaunch = enabled) }
     fun setAutoPingFailover(enabled: Boolean) = updateSettings { it.copy(autoPingFailover = enabled) }
@@ -789,6 +994,10 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             autoFastestEnabled = st.settings.autoFastestEnabled,
             adblockEnabled = st.settings.adblockEnabled,
             customRules = st.settings.customRules,
+            perfProfile = st.settings.perfProfile,
+            useMrsRules = st.settings.useMrsRules,
+            hasLocalRuMrs = RelayVpnService.hasLocalRuMrsFiles(getApplication()),
+            proxyChains = st.settings.proxyChains,
         )
 
     private fun startVpnWithNode(selected: ServerNode) {
@@ -817,6 +1026,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 autoFailover = st.settings.autoPingFailover,
                 splitMode = st.settings.splitTunnelMode,
                 splitPackages = st.settings.splitTunnelPackages,
+                perfProfile = st.settings.perfProfile,
             )
             runCatching {
                 ContextCompat.startForegroundService(ctx, intent)

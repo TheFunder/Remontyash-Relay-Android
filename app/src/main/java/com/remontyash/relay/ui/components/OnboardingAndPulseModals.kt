@@ -64,6 +64,7 @@ import com.remontyash.relay.core.PulseStage
 import com.remontyash.relay.core.PulseState
 import com.remontyash.relay.data.AppSettings
 import com.remontyash.relay.data.BackdropPreset
+import com.remontyash.relay.data.LeakAuditResult
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.ui.theme.GolosFamily
 import com.remontyash.relay.ui.theme.LocalRelayColors
@@ -127,6 +128,7 @@ fun OnboardingModal(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
+            PredictiveBackDialogContainer(onDismiss = onFinish) {
             FrostedCard(
                 radius = 24.dp,
                 isModal = true,
@@ -382,6 +384,7 @@ fun OnboardingModal(
                 }
                 }
             }
+            }
         }
     }
 }
@@ -395,11 +398,11 @@ fun WhatsNewModal(
     val versionLabel = remember { BuildConfig.VERSION_NAME.substringBefore('-') }
     val items = remember {
         listOf(
-            "Приватность и защита TLS: передача идентификатора устройства только по HTTPS с выключателем, строгая проверка сертификатов и предупреждения у ненадёжных серверов.",
-            "DNS и маршрутизация: пресеты DoH (Yandex, Cloudflare, Quad9, AdGuard и свой URL), режим Fake-IP / Redir-Host, uTLS Fingerprint, авто-выбор быстрого сервера, блокировка рекламы и свои правила.",
-            "Новый экран «Серверы»: сортировка по пингу, имени и протоколу, кнопка быстрого выбора самого быстрого сервера, компактный вид списка, сроки подписок и подтверждение удаления.",
-            "Обновлённый журнал событий с поиском, фильтрами INFO/WARN/ERROR и копированием очищенных логов, а также баннер переподключения при изменении сетевых настроек.",
-            "Повышена плавность: Snake перерисовывается через Canvas, оптимизирован фоновый пульс на лёгком профиле графики и улучшена прокрутка всех диалогов.",
+            "Liquid Glass 2.0: деликатная оптическая кромка с микро-дисперсией и мягким бликом от наклона устройства (активно в режиме «Высокое»).",
+            "Автоподбор графики: новый режим «Авто» автоматически выбирает оптимальный уровень эффектов и плавности без потери отзывчивости.",
+            "Живые соединения и цепочки: вкладка «Соединения» с поиском, закрытием сокетов и правилами в один клик, а также конструктор маршрутов «Вход → Выход».",
+            "Аудит утечек STUN / IPv4 / IPv6 / DNS внутри Pulse, бинарные правила .mrs, профили производительности и зашифрованные копии (.astatbak).",
+            "Обновления с криптографической подписью Ed25519, защита от отката версий и автоматический выбор подходящей сборки.",
         )
     }
 
@@ -415,6 +418,7 @@ fun WhatsNewModal(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
+            PredictiveBackDialogContainer(onDismiss = onClose) {
             FrostedCard(
                 radius = 24.dp,
                 isModal = true,
@@ -429,7 +433,7 @@ fun WhatsNewModal(
                     FrostedChip(text = "ЧТО НОВОГО · V$versionLabel", accented = true)
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "ASTAT $versionLabel",
+                        text = "ASTAT $versionLabel «Apex»",
                         fontFamily = UnboundedFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 19.sp,
@@ -472,6 +476,7 @@ fun WhatsNewModal(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -482,6 +487,9 @@ fun PulseDiagnosticModal(
     pulse: PulseState,
     isConnected: Boolean,
     routingMode: RoutingMode,
+    leakAudit: LeakAuditResult? = null,
+    leakAuditRunning: Boolean = false,
+    onRunLeakAudit: () -> Unit = {},
     onRunBaseline: () -> Unit,
     onRunActive: () -> Unit,
     onCancel: () -> Unit,
@@ -509,6 +517,7 @@ fun PulseDiagnosticModal(
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
+            PredictiveBackDialogContainer(onDismiss = onDismiss) {
             FrostedCard(
                 radius = 24.dp,
                 isModal = true,
@@ -750,6 +759,117 @@ fun PulseDiagnosticModal(
 
                     PulseSampleCard(title = "До (Прямой канал)", sample = pulse.baseline, emptyText = "Запустите замер эталона")
                     PulseSampleCard(title = "После (Активный маршрут)", sample = pulse.active, emptyText = "Подключите сервер и запустите замер")
+                    LeakAuditSection(
+                        audit = leakAudit,
+                        running = leakAuditRunning,
+                        onRun = onRunLeakAudit,
+                    )
+                }
+            }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LeakAuditSection(
+    audit: LeakAuditResult?,
+    running: Boolean,
+    onRun: () -> Unit,
+) {
+    val colors = LocalRelayColors.current
+    FrostedNested(radius = 12.dp, contentPadding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SectionLabel("Аудит утечек (STUN / DNS)")
+            if (audit != null && !running) {
+                FrostedChip(
+                    text = if (audit.hasLeak || audit.dnsLeakWarning) "Есть риск" else "Чисто",
+                    accented = !audit.hasLeak && !audit.dnsLeakWarning,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Проверка внешнего IPv4 / IPv6, STUN-адресов, DNS и доступности ключевых сервисов.",
+            fontFamily = GolosFamily,
+            fontSize = 11.5.sp,
+            color = colors.text2,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (running) {
+            WavyProgressIndicator(color = colors.accent, trackColor = colors.item)
+            Spacer(Modifier.height(8.dp))
+        }
+        OutlinedButton(
+            enabled = !running,
+            onClick = onRun,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = if (running) "Проверка STUN / IPv4 / IPv6 / DNS..." else "Проверить утечки",
+                fontFamily = GolosFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = colors.accent,
+                maxLines = 1,
+            )
+        }
+        if (audit != null) {
+            Spacer(Modifier.height(8.dp))
+            val statusColor = if (audit.hasLeak || audit.dnsLeakWarning) colors.danger else colors.pingOk
+            val statusLabel = when {
+                audit.hasLeak && audit.dnsLeakWarning -> "Обнаружена утечка IP и риск DNS-утечки"
+                audit.hasLeak -> "Обнаружена утечка STUN / IP"
+                audit.dnsLeakWarning -> "Возможна утечка DNS"
+                else -> "Утечек не обнаружено"
+            }
+            Text(
+                text = statusLabel,
+                fontFamily = GolosFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = statusColor,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MetricMini("IPv4", audit.ipv4 ?: "—", Modifier.weight(1f))
+                MetricMini("IPv6", audit.ipv6 ?: "—", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(6.dp))
+            MetricMini(
+                label = "STUN (${audit.stunIps.size})",
+                value = if (audit.stunIps.isEmpty()) "—" else audit.stunIps.joinToString(", "),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (audit.services.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    audit.services.forEach { svc ->
+                        val okCol = if (svc.reachable) colors.pingOk else colors.danger
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(okCol.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "${svc.label}${svc.latencyMs?.let { " ${it}ms" }.orEmpty()}",
+                                fontFamily = MonoFamily,
+                                fontSize = 10.sp,
+                                color = okCol,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                    }
                 }
             }
         }

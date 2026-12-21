@@ -1,8 +1,9 @@
 package com.remontyash.relay.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +37,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
@@ -78,14 +82,11 @@ fun FrostedNavRail(
     var posInRoot by remember { mutableStateOf(Offset.Zero) }
     val shadowPath = remember { Path() }
 
-    val rimBrush = remember(colors.specularTop, colors.glassBorder, colors.specularBottom) {
-        Brush.linearGradient(
-            listOf(colors.specularTop, colors.glassBorder, colors.specularBottom),
-        )
-    }
     val veilBrush = remember(colors.glassTopVeil, colors.glassBottomVeil) {
         Brush.verticalGradient(listOf(colors.glassTopVeil, colors.glassBottomVeil))
     }
+    val isDarkSurface = colors.bgBase.luminance() < 0.5f
+    val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
 
     Column(
         modifier = modifier
@@ -123,7 +124,13 @@ fun FrostedNavRail(
                     drawRect(color = colors.card1)
                 }
             }
-            .border(BorderStroke(0.75.dp, rimBrush), shape)
+            .liquidGlassBezel(
+                radius = radius,
+                specularTop = colors.specularTop,
+                specularBottom = colors.specularBottom,
+                borderColor = colors.glassBorder,
+                dark = isDarkSurface,
+            )
             .padding(horizontal = 7.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -149,66 +156,79 @@ fun FrostedNavRail(
 
         Spacer(Modifier.height(4.dp))
 
-        items.forEach { item ->
-            val selected = item.id == selectedId
-            val tileShape = RoundedCornerShape(16.dp)
-            val tileBg by animateColorAsState(
-                targetValue = if (selected) colors.accentSoft else Color.Transparent,
-                animationSpec = AstatMotion.effectsFast(),
-                label = "rail_tile_bg",
-            )
-            val tileBorder by animateColorAsState(
-                targetValue = if (selected) colors.accent.copy(alpha = 0.30f) else Color.Transparent,
-                animationSpec = AstatMotion.effectsFast(),
-                label = "rail_tile_border",
-            )
-            val tileTint by animateColorAsState(
-                targetValue = if (selected) colors.accent else colors.text2,
-                animationSpec = AstatMotion.effectsFast(),
-                label = "rail_tile_tint",
-            )
-            val iconScale by animateFloatAsState(
-                targetValue = if (selected) 1.08f else 1f,
-                animationSpec = AstatMotion.spatialFast(),
-                label = "rail_icon_scale",
-            )
+        val itemHeight = 56.dp
+        val itemGap = 8.dp
+        val tileShape = RoundedCornerShape(16.dp)
+        LookaheadScope {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                val capsuleY by animateDpAsState(
+                    targetValue = (itemHeight + itemGap) * selectedIndex,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    label = "rail_capsule_y",
+                )
+                Box(
+                    modifier = Modifier
+                        .offset(y = capsuleY)
+                        .fillMaxWidth()
+                        .height(itemHeight)
+                        .clip(tileShape)
+                        .background(colors.accentSoft)
+                        .border(0.75.dp, colors.accent.copy(alpha = 0.30f), tileShape),
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(itemGap),
+                ) {
+                    items.forEach { item ->
+                        val selected = item.id == selectedId
+                        val tileTint by animateColorAsState(
+                            targetValue = if (selected) colors.accent else colors.text2,
+                            animationSpec = AstatMotion.effectsFast(),
+                            label = "rail_tile_tint",
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.08f else 1f,
+                            animationSpec = AstatMotion.spatialFast(),
+                            label = "rail_icon_scale",
+                        )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(tileShape)
-                    .background(tileBg)
-                    .border(0.75.dp, tileBorder, tileShape)
-                    .bounceClickable(scaleTarget = 0.95f, hapticKind = HapticKind.TICK) {
-                        onSelect(item.id)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(itemHeight)
+                                .clip(tileShape)
+                                .bounceClickable(scaleTarget = 0.95f, hapticKind = HapticKind.TICK) {
+                                    onSelect(item.id)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = tileTint,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        },
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = item.label,
+                                    fontFamily = GolosFamily,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = tileTint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
                     }
-                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = tileTint,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            },
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = item.label,
-                        fontFamily = GolosFamily,
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = tileTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
                 }
             }
         }

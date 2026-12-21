@@ -65,13 +65,16 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.core.AppBrand
 import com.remontyash.relay.data.ConnectionState
+import com.remontyash.relay.data.GraphicsQuality
 import com.remontyash.relay.data.RoutingMode
 import com.remontyash.relay.ui.components.AstatWidthClass
 import com.remontyash.relay.ui.components.FrostedBottomBar
 import com.remontyash.relay.ui.components.FrostedNavRail
 import com.remontyash.relay.ui.components.GlassSculptureBackdrop
 import com.remontyash.relay.ui.components.LocalAstatWidthClass
+import com.remontyash.relay.ui.components.LocalEffectiveGraphicsQuality
 import com.remontyash.relay.ui.components.LocalGlassBackdropState
+import com.remontyash.relay.ui.components.LocalTiltSpecularState
 import com.remontyash.relay.ui.components.MinigameTab
 import com.remontyash.relay.ui.components.MinigamesModal
 import com.remontyash.relay.ui.components.NavBarItem
@@ -80,6 +83,7 @@ import com.remontyash.relay.ui.components.PulseDiagnosticModal
 import com.remontyash.relay.ui.components.WhatsNewModal
 import com.remontyash.relay.ui.components.isVersionBefore
 import com.remontyash.relay.ui.components.rememberGlassBackdropState
+import com.remontyash.relay.ui.components.rememberTiltSpecularState
 import com.remontyash.relay.ui.components.widthClassFor
 import com.remontyash.relay.ui.haptics.LocalAstatHaptics
 import com.remontyash.relay.ui.haptics.ProvideAstatHaptics
@@ -120,6 +124,10 @@ class MainActivity : ComponentActivity() {
             val pulseState by viewModel.pulseState.collectAsStateWithLifecycle()
             val settingsChanged by viewModel.settingsChangedWhileConnected.collectAsStateWithLifecycle()
             val nodeIdToProxyName by viewModel.nodeIdToProxyName.collectAsStateWithLifecycle()
+            val effectiveGraphicsQuality by viewModel.effectiveGraphicsQuality.collectAsStateWithLifecycle()
+            val connections by viewModel.connections.collectAsStateWithLifecycle()
+            val leakAudit by viewModel.leakAudit.collectAsStateWithLifecycle()
+            val leakAuditRunning by viewModel.leakAuditRunning.collectAsStateWithLifecycle()
 
             val vpnPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult()
@@ -231,6 +239,9 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val glassBackdropState = rememberGlassBackdropState()
+                    val tiltSpecularState = rememberTiltSpecularState(
+                        enabled = effectiveGraphicsQuality == GraphicsQuality.HIGH,
+                    )
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val widthClass = widthClassFor(maxWidth)
@@ -239,13 +250,15 @@ class MainActivity : ComponentActivity() {
                         CompositionLocalProvider(
                             LocalGlassBackdropState provides glassBackdropState,
                             LocalAstatWidthClass provides widthClass,
+                            LocalEffectiveGraphicsQuality provides effectiveGraphicsQuality,
+                            LocalTiltSpecularState provides tiltSpecularState,
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 GlassSculptureBackdrop(
                                     dark = stored.settings.darkMode,
                                     preset = stored.settings.backdropPreset,
                                     connected = rootConnection == ConnectionState.Connected,
-                                    graphicsQuality = stored.settings.graphicsQuality,
+                                    graphicsQuality = effectiveGraphicsQuality,
                                     rippleProgress = fullRipple.value,
                                     rippleOrigin = powerButtonCenter,
                                     backdropState = glassBackdropState,
@@ -295,7 +308,7 @@ class MainActivity : ComponentActivity() {
                                                     currentTab = "traffic"
                                                 },
                                                 onOpenSplitTunneling = {
-                                                    trafficInitialSubTab = 1
+                                                    trafficInitialSubTab = 2
                                                     currentTab = "traffic"
                                                 },
                                                 onOpenSettings = { currentTab = "settings" },
@@ -322,14 +335,23 @@ class MainActivity : ComponentActivity() {
                                                 onTestAllDelays = { viewModel.testAllDelays() },
                                                 onToggleCompactList = { viewModel.setCompactServerList(it) },
                                                 onConnectFastest = { viewModel.connectToFastest() },
+                                                onAddProxyChain = { name, entryId, exitId ->
+                                                    viewModel.addProxyChain(name, entryId, exitId)
+                                                },
+                                                onDeleteProxyChain = { viewModel.deleteProxyChain(it) },
                                             )
                                             "traffic" -> TrafficScreen(
                                                 stored = stored,
                                                 runtimeFlow = viewModel.runtimeState,
                                                 installedApps = installedApps,
+                                                connections = connections,
                                                 initialSubTab = trafficInitialSubTab,
                                                 onSetSplitMode = { viewModel.setSplitTunnelMode(it) },
                                                 onToggleAppSplit = { viewModel.toggleSplitTunnelPackage(it) },
+                                                onRefreshConnections = { viewModel.refreshConnections() },
+                                                onCloseConnection = { viewModel.closeConnection(it) },
+                                                onCloseAllConnections = { viewModel.closeAllConnections() },
+                                                onAddCustomRule = { viewModel.addCustomRule(it) },
                                             )
                                             "settings" -> SettingsScreen(
                                                 stored = stored,
@@ -337,6 +359,7 @@ class MainActivity : ComponentActivity() {
                                                 updatingGeo = updatingGeo,
                                                 coreVersion = viewModel.coreVersion,
                                                 logsFlow = viewModel.logs,
+                                                effectiveGraphicsQuality = effectiveGraphicsQuality,
                                                 onSetDarkMode = { viewModel.setDarkMode(it) },
                                                 onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
                                                 onSetBackdropIntensity = { viewModel.setBackdropIntensity(it) },
@@ -351,6 +374,7 @@ class MainActivity : ComponentActivity() {
                                                 onSetAutoFailover = { viewModel.setAutoPingFailover(it) },
                                                 onSetRoutingMode = { viewModel.setRoutingMode(it) },
                                                 onSetTunStack = { viewModel.setTunStack(it) },
+                                                onSetPerfProfile = { viewModel.setPerfProfile(it) },
                                                 onSetIpv6 = { viewModel.setIpv6Enabled(it) },
                                                 onSetBypassLan = { viewModel.setBypassLan(it) },
                                                 onSetSendDeviceIdentity = { viewModel.setSendDeviceIdentity(it) },
@@ -359,13 +383,16 @@ class MainActivity : ComponentActivity() {
                                                 onSetDnsPreset = { viewModel.setDnsPreset(it) },
                                                 onSetCustomDnsUrl = { viewModel.setCustomDnsUrl(it) },
                                                 onSetFakeIpEnabled = { viewModel.setFakeIpEnabled(it) },
+                                                onSetUseMrsRules = { viewModel.setUseMrsRules(it) },
                                                 onSetClientFingerprint = { viewModel.setClientFingerprint(it) },
                                                 onSetAutoFastestEnabled = { viewModel.setAutoFastestEnabled(it) },
                                                 onAddCustomRule = { viewModel.addCustomRule(it) },
                                                 onRemoveCustomRule = { viewModel.removeCustomRule(it) },
+                                                onExportBackup = { uri, pass -> viewModel.exportBackup(uri, pass) },
+                                                onImportBackup = { uri, pass -> viewModel.importBackup(uri, pass) },
                                                 onUpdateGeo = { viewModel.updateGeoDatabases() },
                                                 onOpenSplitTunneling = {
-                                                    trafficInitialSubTab = 1
+                                                    trafficInitialSubTab = 2
                                                     currentTab = "traffic"
                                                 },
                                             )
@@ -493,6 +520,9 @@ class MainActivity : ComponentActivity() {
                             pulse = pulseState,
                             isConnected = rootConnection == ConnectionState.Connected,
                             routingMode = stored.settings.routingMode,
+                            leakAudit = leakAudit,
+                            leakAuditRunning = leakAuditRunning,
+                            onRunLeakAudit = { viewModel.runLeakAudit() },
                             onRunBaseline = { viewModel.runPulseBaseline(true) },
                             onRunActive = { viewModel.runPulseActive() },
                             onCancel = { viewModel.cancelPulse() },

@@ -47,11 +47,48 @@ enum class BackdropPreset(val id: String, val label: String) {
     CHAMPAGNE_GOLD("champagne", "Тёплый шёлк"),
 }
 
-enum class GraphicsQuality(val label: String) {
-    HIGH("Высокое"),
-    BALANCED("Баланс"),
-    LITE("Лёгкий"),
+enum class GraphicsQuality(val id: String, val label: String) {
+    AUTO("auto", "Авто"),
+    HIGH("high", "Высокое"),
+    BALANCED("balanced", "Баланс"),
+    LITE("lite", "Лёгкий"),
 }
+
+enum class PerfProfile(val id: String, val label: String, val subtitle: String) {
+    BALANCED("balanced", "Баланс", "Оптимальный баланс задержки, скорости и батареи"),
+    LOW_LATENCY("low_latency", "Низкая задержка", "Приоритет отклика для игр и звонков"),
+    THROUGHPUT("throughput", "Макс. скорость", "Увеличенный MTU и потоковая буферизация"),
+}
+
+@Serializable
+data class ProxyChain(
+    val id: String,
+    val name: String,
+    val entryNodeId: String,
+    val exitNodeId: String,
+)
+
+data class ConnectionItem(
+    val id: String,
+    val host: String,
+    val destinationIp: String,
+    val network: String,
+    val rule: String,
+    val chains: List<String>,
+    val uploadBytes: Long,
+    val downloadBytes: Long,
+    val process: String = "",
+)
+
+data class LeakAuditResult(
+    val ipv4: String? = null,
+    val ipv6: String? = null,
+    val stunIps: List<String> = emptyList(),
+    val hasLeak: Boolean = false,
+    val dnsLeakWarning: Boolean = false,
+    val services: List<com.remontyash.relay.core.ServiceCheck> = emptyList(),
+    val checkedAt: Long = 0L,
+)
 
 @Serializable
 data class RealityParams(
@@ -135,7 +172,7 @@ data class AppSettings(
     val backdropSaturation: Int = 105,
     val backdropSpeed: Int = 100,
     val backdropAnimated: Boolean = true,
-    val graphicsQuality: GraphicsQuality = GraphicsQuality.BALANCED,
+    val graphicsQuality: GraphicsQuality = GraphicsQuality.AUTO,
     val hapticsEnabled: Boolean = true,
     val lastSeenVersion: String? = null,
     val tunEnabled: Boolean = true,
@@ -159,6 +196,9 @@ data class AppSettings(
     val adblockEnabled: Boolean = false,
     val customRules: List<String> = emptyList(),
     val compactServerList: Boolean = false,
+    val perfProfile: PerfProfile = PerfProfile.BALANCED,
+    val useMrsRules: Boolean = true,
+    val proxyChains: List<ProxyChain> = emptyList(),
 )
 
 @Serializable
