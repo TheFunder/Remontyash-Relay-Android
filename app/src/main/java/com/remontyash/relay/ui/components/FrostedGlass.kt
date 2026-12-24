@@ -1,6 +1,16 @@
 package com.remontyash.relay.ui.components
 
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
+import com.remontyash.relay.data.GraphicsQuality
+import com.remontyash.relay.ui.theme.LocalFluteStrength
+import com.remontyash.relay.ui.theme.LocalOpticalUiEnabled
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -50,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -107,6 +118,10 @@ fun Modifier.bounceClickable(
         )
 }
 
+private val SHADOW_SPREADS_DP = floatArrayOf(1.5f, 4.5f, 9f)
+private val SHADOW_Y_OFFSETS_DP = floatArrayOf(1.5f, 3f, 6f)
+private val SHADOW_ALPHAS = floatArrayOf(0.40f, 0.24f, 0.12f)
+
 internal fun DrawScope.drawOutsideSoftShadow(
     radiusPx: Float,
     shadowColor: Color,
@@ -121,20 +136,127 @@ internal fun DrawScope.drawOutsideSoftShadow(
         ),
     )
     clipPath(shadowPath, clipOp = ClipOp.Difference) {
-        val spreads = floatArrayOf(1.5.dp.toPx(), 4.5.dp.toPx(), 9.dp.toPx())
-        val yOffsets = floatArrayOf(1.5.dp.toPx(), 3.dp.toPx(), 6.dp.toPx())
-        val alphas = floatArrayOf(0.40f, 0.24f, 0.12f)
-        for (i in spreads.indices) {
-            val s = spreads[i]
-            val dy = yOffsets[i]
+        val baseAlpha = shadowColor.alpha
+        for (i in SHADOW_SPREADS_DP.indices) {
+            val s = SHADOW_SPREADS_DP[i].dp.toPx()
+            val dy = SHADOW_Y_OFFSETS_DP[i].dp.toPx()
             val r = radiusPx + s
             drawRoundRect(
-                color = shadowColor.copy(alpha = shadowColor.alpha * alphas[i]),
+                color = shadowColor.copy(alpha = baseAlpha * SHADOW_ALPHAS[i]),
                 topLeft = Offset(-s, -s + dy),
                 size = Size(size.width + s * 2f, size.height + s * 2f),
                 cornerRadius = CornerRadius(r, r),
             )
         }
+    }
+}
+
+/**
+ * Caches the snapshot RenderEffect and last recorded GraphicsLayer inputs for fluted glass
+ * so we never re-allocate JNI RenderEffects or re-record GPU layers when inputs are unchanged.
+ */
+internal class FlutedEffectCache {
+    private var w = -1f
+    private var h = -1f
+    private var radius = -1f
+    private var scale = -1f
+    private var pitchDp = -1f
+    private var fluteStrength = -1f
+    private var disp = -1f
+    private var dark = -1f
+    private var tint = -1f
+    private var lx = -99f
+    private var ly = -99f
+    private var accentMix = -1f
+    private var ar = -1f
+    private var ag = -1f
+    private var ab = -1f
+
+    private var recClock = Float.NaN
+    private var recEpoch = -1
+    private var recPosX = Float.NaN
+    private var recPosY = Float.NaN
+    private var recW = -1
+    private var recH = -1
+
+    private var shaderFailed = false
+
+    fun drawFluted(
+        drawScope: DrawScope,
+        shader: RuntimeShader,
+        layer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+        backdrop: GlassBackdropState,
+        posInRoot: Offset,
+        radiusPx: Float,
+        scale: Float,
+        pitchDp: Float,
+        fluteStrength: Float,
+        disp: Float,
+        isDark: Boolean,
+        tintOpacity: Float,
+        lightX: Float,
+        lightY: Float,
+        accentMix: Float,
+        accent: Color,
+    ): Boolean {
+        if (shaderFailed || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val clock = backdrop.animClock
+        val epoch = backdrop.themeEpoch
+        val width = drawScope.size.width
+        val height = drawScope.size.height
+        val szW = width.toInt()
+        val szH = height.toInt()
+        if (szW <= 1 || szH <= 1) return false
+
+        val darkF = if (isDark) 1f else 0f
+        val uniformsChanged = width != w || height != h || radiusPx != radius ||
+            scale != this.scale || pitchDp != this.pitchDp || fluteStrength != this.fluteStrength ||
+            disp != this.disp || darkF != dark || tintOpacity != tint ||
+            lightX != lx || lightY != ly || accentMix != this.accentMix ||
+            accent.red != ar || accent.green != ag || accent.blue != ab
+
+        if (uniformsChanged) {
+            val ok = runCatching {
+                shader.setFloatUniform("uRes", width, height)
+                shader.setFloatUniform("uRadius", radiusPx)
+                shader.setFloatUniform("uScale", scale)
+                shader.setFloatUniform("uPitchDp", pitchDp)
+                shader.setFloatUniform("uFluteStrength", fluteStrength)
+                shader.setFloatUniform("uDispersion", disp)
+                shader.setFloatUniform("uDark", darkF)
+                shader.setFloatUniform("uTintOpacity", tintOpacity)
+                shader.setFloatUniform("uLightDir", lightX, lightY)
+                shader.setFloatUniform("uAccentMix", accentMix)
+                shader.setFloatUniform("uAccent", accent.red, accent.green, accent.blue)
+                layer.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "uInput").asComposeRenderEffect()
+            }.isSuccess
+            if (!ok) {
+                shaderFailed = true
+                layer.renderEffect = null
+                return false
+            }
+            w = width; h = height; radius = radiusPx; this.scale = scale; this.pitchDp = pitchDp
+            this.fluteStrength = fluteStrength; this.disp = disp; dark = darkF; tint = tintOpacity
+            lx = lightX; ly = lightY; this.accentMix = accentMix
+            ar = accent.red; ag = accent.green; ab = accent.blue
+        }
+
+        val needsRecord = uniformsChanged || clock != recClock || epoch != recEpoch ||
+            posInRoot.x != recPosX || posInRoot.y != recPosY || szW != recW || szH != recH
+        with(drawScope) {
+            if (needsRecord) {
+                layer.record(IntSize(szW, szH)) {
+                    translate(left = -posInRoot.x, top = -posInRoot.y) {
+                        drawLayer(backdrop.sourceLayer)
+                    }
+                }
+                recClock = clock; recEpoch = epoch
+                recPosX = posInRoot.x; recPosY = posInRoot.y
+                recW = szW; recH = szH
+            }
+            drawLayer(layer)
+        }
+        return true
     }
 }
 
@@ -149,9 +271,26 @@ fun FrostedCard(
 ) {
     val colors = LocalRelayColors.current
     val backdrop = LocalGlassBackdropState.current
+    val opticalUi = LocalOpticalUiEnabled.current
+    val fluteStrength = LocalFluteStrength.current
+    val quality = LocalEffectiveGraphicsQuality.current
+    val tilt = LocalTiltSpecularState.current
+    val densityPx = LocalDensity.current.density
     val shape = remember(radius) { RoundedCornerShape(radius) }
     var posInRoot by remember { mutableStateOf(Offset.Zero) }
     val shadowPath = remember { Path() }
+
+    val useFlutedAgsl = opticalUi && !isModal &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        quality != GraphicsQuality.LITE &&
+        backdrop != null && backdrop.blurEnabled
+    val flutedShader = remember(useFlutedAgsl) {
+        if (useFlutedAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(OpticalShaders.FLUTED_GLASS_AGSL) }.getOrNull()
+        } else null
+    }
+    val flutedLayer = rememberGraphicsLayer()
+    val flutedCache = remember(flutedShader) { FlutedEffectCache() }
 
     val bottomRimTarget = if (connectedGlow) {
         colors.accent.copy(alpha = 0.26f)
@@ -186,7 +325,8 @@ fun FrostedCard(
         modifier = modifier
             .onGloballyPositioned { coords ->
                 if (!isModal) {
-                    posInRoot = coords.positionInRoot()
+                    val next = coords.positionInRoot()
+                    if (posInRoot != next) posInRoot = next
                 }
             }
             .drawBehind {
@@ -198,35 +338,71 @@ fun FrostedCard(
             }
             .clip(shape)
             .drawBehind {
-                val canBlur = !isModal &&
-                    backdrop != null &&
-                    backdrop.blurEnabled &&
-                    backdrop.blurredLayer.size.width > 0 &&
-                    backdrop.blurredLayer.size.height > 0
-                if (canBlur) {
-                    @Suppress("UNUSED_VARIABLE")
-                    val clock = backdrop.animClock
-                    @Suppress("UNUSED_VARIABLE")
-                    val ripple = backdrop.rippleClock
-                    @Suppress("UNUSED_VARIABLE")
-                    val epoch = backdrop.themeEpoch
-                    translate(left = -posInRoot.x, top = -posInRoot.y) {
-                        drawLayer(backdrop.blurredLayer)
-                    }
-                    drawRect(brush = veilBrush)
+                val flutedActive = if (useFlutedAgsl && flutedShader != null &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    backdrop.sourceLayer.size.width > 0 && backdrop.sourceLayer.size.height > 0
+                ) {
+                    flutedCache.drawFluted(
+                        drawScope = this,
+                        shader = flutedShader,
+                        layer = flutedLayer,
+                        backdrop = backdrop,
+                        posInRoot = posInRoot,
+                        radiusPx = radius.toPx(),
+                        scale = densityPx,
+                        pitchDp = 28f,
+                        fluteStrength = fluteStrength,
+                        disp = if (quality == GraphicsQuality.HIGH) 1f else 0f,
+                        isDark = isDarkSurface,
+                        tintOpacity = if (isDarkSurface) 0.33f else 0.18f,
+                        lightX = tilt?.tiltX ?: -0.32f,
+                        lightY = tilt?.tiltY ?: -0.56f,
+                        accentMix = if (connectedGlow) 0.40f else 0.15f,
+                        accent = colors.accent,
+                    )
                 } else {
-                    drawRect(brush = fallbackBrush)
+                    false
+                }
+                if (!flutedActive) {
+                    val canBlur = !isModal &&
+                        backdrop != null &&
+                        backdrop.blurEnabled &&
+                        backdrop.blurredLayer.size.width > 0 &&
+                        backdrop.blurredLayer.size.height > 0
+                    if (canBlur) {
+                        @Suppress("UNUSED_VARIABLE")
+                        val clock = backdrop.animClock
+                        @Suppress("UNUSED_VARIABLE")
+                        val ripple = backdrop.rippleClock
+                        @Suppress("UNUSED_VARIABLE")
+                        val epoch = backdrop.themeEpoch
+                        val inv = 1f / backdrop.blurScale.coerceIn(0.25f, 1f)
+                        translate(left = -posInRoot.x, top = -posInRoot.y) {
+                            scale(scaleX = inv, scaleY = inv, pivot = Offset.Zero) {
+                                drawLayer(backdrop.blurredLayer)
+                            }
+                        }
+                        drawRect(brush = veilBrush)
+                    } else {
+                        drawRect(brush = fallbackBrush)
+                    }
                 }
             }
-            .liquidGlassBezel(
-                radius = radius,
-                specularTop = colors.specularTop,
-                specularBottom = bottomRim,
-                borderColor = colors.glassBorder,
-                dark = isDarkSurface,
-                accentGlow = connectedGlow,
-                accentColor = colors.accent,
-                isModal = isModal,
+            .then(
+                if (useFlutedAgsl && flutedShader != null) {
+                    Modifier
+                } else {
+                    Modifier.liquidGlassBezel(
+                        radius = radius,
+                        specularTop = colors.specularTop,
+                        specularBottom = bottomRim,
+                        borderColor = colors.glassBorder,
+                        dark = isDarkSurface,
+                        accentGlow = connectedGlow,
+                        accentColor = colors.accent,
+                        isModal = isModal,
+                    )
+                },
             )
             .padding(contentPadding),
     ) {
@@ -462,10 +638,27 @@ fun FrostedBottomBar(
 ) {
     val colors = LocalRelayColors.current
     val backdrop = LocalGlassBackdropState.current
+    val opticalUi = LocalOpticalUiEnabled.current
+    val fluteStrength = LocalFluteStrength.current
+    val quality = LocalEffectiveGraphicsQuality.current
+    val densityPx = LocalDensity.current.density
     val radius = 24.dp
     val shape = remember { RoundedCornerShape(radius) }
     var posInRoot by remember { mutableStateOf(Offset.Zero) }
     val shadowPath = remember { Path() }
+
+    val useFlutedAgsl = opticalUi &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        quality != GraphicsQuality.LITE &&
+        backdrop != null && backdrop.blurEnabled
+    val flutedShader = remember(useFlutedAgsl) {
+        if (useFlutedAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(OpticalShaders.FLUTED_GLASS_AGSL) }.getOrNull()
+        } else null
+    }
+    val flutedLayer = rememberGraphicsLayer()
+    val flutedCache = remember(flutedShader) { FlutedEffectCache() }
+    val tileShape = remember { RoundedCornerShape(16.dp) }
 
     val veilBrush = remember(colors.glassTopVeil, colors.glassBottomVeil) {
         Brush.verticalGradient(listOf(colors.glassTopVeil, colors.glassBottomVeil))
@@ -476,7 +669,10 @@ fun FrostedBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .onGloballyPositioned { posInRoot = it.positionInRoot() }
+            .onGloballyPositioned {
+                val next = it.positionInRoot()
+                if (posInRoot != next) posInRoot = next
+            }
             .drawBehind {
                 drawOutsideSoftShadow(
                     radiusPx = radius.toPx(),
@@ -486,31 +682,64 @@ fun FrostedBottomBar(
             }
             .clip(shape)
             .drawBehind {
-                val canBlur = backdrop != null &&
-                    backdrop.blurEnabled &&
-                    backdrop.blurredLayer.size.width > 0 &&
-                    backdrop.blurredLayer.size.height > 0
-                if (canBlur) {
-                    @Suppress("UNUSED_VARIABLE")
-                    val clock = backdrop.animClock
-                    @Suppress("UNUSED_VARIABLE")
-                    val ripple = backdrop.rippleClock
-                    @Suppress("UNUSED_VARIABLE")
-                    val epoch = backdrop.themeEpoch
-                    translate(left = -posInRoot.x, top = -posInRoot.y) {
-                        drawLayer(backdrop.blurredLayer)
-                    }
-                    drawRect(brush = veilBrush)
+                val flutedActive = if (useFlutedAgsl && flutedShader != null &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    backdrop.sourceLayer.size.width > 0 && backdrop.sourceLayer.size.height > 0
+                ) {
+                    flutedCache.drawFluted(
+                        drawScope = this,
+                        shader = flutedShader,
+                        layer = flutedLayer,
+                        backdrop = backdrop,
+                        posInRoot = posInRoot,
+                        radiusPx = radius.toPx(),
+                        scale = densityPx,
+                        pitchDp = 24f,
+                        fluteStrength = fluteStrength,
+                        disp = if (quality == GraphicsQuality.HIGH) 1f else 0f,
+                        isDark = isDarkSurface,
+                        tintOpacity = if (isDarkSurface) 0.34f else 0.22f,
+                        lightX = -0.32f,
+                        lightY = -0.56f,
+                        accentMix = 0.20f,
+                        accent = colors.accent,
+                    )
                 } else {
-                    drawRect(color = colors.card1)
+                    false
+                }
+                if (!flutedActive) {
+                    val canBlur = backdrop != null &&
+                        backdrop.blurEnabled &&
+                        backdrop.blurredLayer.size.width > 0 &&
+                        backdrop.blurredLayer.size.height > 0
+                    if (canBlur) {
+                        @Suppress("UNUSED_VARIABLE")
+                        val clock = backdrop.animClock
+                        @Suppress("UNUSED_VARIABLE")
+                        val ripple = backdrop.rippleClock
+                        @Suppress("UNUSED_VARIABLE")
+                        val epoch = backdrop.themeEpoch
+                        val inv = 1f / backdrop.blurScale.coerceIn(0.25f, 1f)
+                        translate(left = -posInRoot.x, top = -posInRoot.y) {
+                            scale(scaleX = inv, scaleY = inv, pivot = Offset.Zero) {
+                                drawLayer(backdrop.blurredLayer)
+                            }
+                        }
+                        drawRect(brush = veilBrush)
+                    } else {
+                        drawRect(color = colors.card1)
+                    }
                 }
             }
-            .liquidGlassBezel(
-                radius = radius,
-                specularTop = colors.specularTop,
-                specularBottom = colors.specularBottom,
-                borderColor = colors.glassBorder,
-                dark = isDarkSurface,
+            .then(
+                if (useFlutedAgsl && flutedShader != null) Modifier
+                else Modifier.liquidGlassBezel(
+                    radius = radius,
+                    specularTop = colors.specularTop,
+                    specularBottom = colors.specularBottom,
+                    borderColor = colors.glassBorder,
+                    dark = isDarkSurface,
+                ),
             )
             .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
@@ -521,17 +750,20 @@ fun FrostedBottomBar(
                 val slotWidth = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(0.dp)
                 val capsuleOffset by animateDpAsState(
                     targetValue = (slotWidth + gap) * selectedIndex,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    animationSpec = spring(dampingRatio = if (opticalUi) 0.92f else 0.72f, stiffness = 400f),
                     label = "nav_capsule_x",
                 )
-                val tileShape = RoundedCornerShape(16.dp)
                 Box(
                     modifier = Modifier
                         .offset(x = capsuleOffset)
                         .size(width = slotWidth, height = 42.dp)
                         .clip(tileShape)
-                        .background(colors.accentSoft)
-                        .border(0.75.dp, colors.accent.copy(alpha = 0.30f), tileShape),
+                        .background(if (opticalUi) Color.White.copy(alpha = if (isDarkSurface) 0.14f else 0.72f) else colors.accentSoft)
+                        .border(
+                            0.75.dp,
+                            if (opticalUi) Color.White.copy(alpha = if (isDarkSurface) 0.24f else 0.55f) else colors.accent.copy(alpha = 0.30f),
+                            tileShape,
+                        ),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -541,7 +773,12 @@ fun FrostedBottomBar(
                     items.forEach { item ->
                         val selected = item.id == selectedId
                         val tileTint by animateColorAsState(
-                            targetValue = if (selected) colors.accent else colors.text2,
+                            targetValue = when {
+                                opticalUi && selected -> colors.text1
+                                opticalUi -> colors.text2.copy(alpha = 0.80f)
+                                selected -> colors.accent
+                                else -> colors.text2
+                            },
                             animationSpec = AstatMotion.effectsFast(),
                             label = "nav_tile_tint",
                         )
@@ -598,6 +835,18 @@ fun <T> FrostedPillSwitch(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalOpticalUiEnabled.current) {
+        LiquidCrystalSwitch(
+            options = options,
+            selected = selected,
+            onSelect = onSelect,
+            modifier = modifier,
+            height = 34.dp,
+            fontSizeSp = 11.2f,
+            equalWidth = false,
+        )
+        return
+    }
     val colors = LocalRelayColors.current
     val outerShape = remember { RoundedCornerShape(14.dp) }
     val innerShape = remember { RoundedCornerShape(11.dp) }

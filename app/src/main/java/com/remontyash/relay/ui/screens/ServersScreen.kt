@@ -474,10 +474,12 @@ fun ServersScreen(
                         singleLine = true,
                         placeholder = {
                             Text(
-                                "Поиск по имени, хосту, протоколу...",
+                                "Поиск сервера, хоста, протокола...",
                                 fontFamily = GolosFamily,
                                 fontSize = 13.sp,
                                 color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                         leadingIcon = {
@@ -948,6 +950,7 @@ private fun ServerNodeRow(
 
             val delayMs = node.delayMs
             val delayColor = when {
+                com.remontyash.relay.ui.theme.LocalOpticalUiEnabled.current -> colors.text2
                 delayMs == null -> colors.textMuted
                 delayMs < 130 -> colors.pingOk
                 delayMs < 260 -> colors.warn

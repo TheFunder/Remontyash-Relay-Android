@@ -1,5 +1,6 @@
 package com.remontyash.relay
 
+import com.remontyash.relay.core.CitrusConfigBuilder
 import com.remontyash.relay.core.LogSanitizer
 import com.remontyash.relay.core.SubscriptionParser
 import com.remontyash.relay.data.SplitTunnelMode
@@ -81,5 +82,45 @@ class SecurityAuditTest {
         )
         val clean = SplitTunnelingManager.withoutOwnPackage(cfg, "com.remontyash.relay")
         assertEquals(setOf("org.telegram.messenger"), clean.packages)
+    }
+
+    @Test
+    fun customDnsUrlRejectsSsrfAndUnsafeHosts() {
+        val blocked = listOf(
+            "",
+            "http://dns.example.com/dns-query",
+            "https://user:pass@dns.example.com/dns-query",
+            "https://localhost/dns-query",
+            "https://localhost./dns-query",
+            "https://sub.localhost/dns-query",
+            "https://127.0.0.1/dns-query",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[::1]/dns-query",
+            "https://[::ffff:127.0.0.1]/dns-query",
+            "https://metadata.google.internal/dns-query",
+            "https://printer.local/dns-query",
+            "https://dns.example.com/dns query",
+            "https://dns.example.com/\ndns-query",
+        )
+        blocked.forEach { url ->
+            assertTrue(
+                "Expected blocked custom DNS URL: $url",
+                CitrusConfigBuilder.validateCustomDnsUrl(url, requireHttps = true) != null,
+            )
+        }
+        assertNull(CitrusConfigBuilder.validateCustomDnsUrl("https://dns.quad9.net/dns-query", requireHttps = true))
+        assertNull(CitrusConfigBuilder.validateCustomDnsUrl("https://1.1.1.1/dns-query", requireHttps = true))
+        assertNull(CitrusConfigBuilder.validateCustomDnsUrl("tls://dns.quad9.net", requireHttps = false))
+    }
+
+    @Test
+    fun customRuleRejectsProcessNameTraversal() {
+        assertNull(CitrusConfigBuilder.validateCustomRule("PROCESS-NAME,../bin/sh,DIRECT"))
+        assertNull(CitrusConfigBuilder.validateCustomRule("PROCESS-NAME,/system/bin/sh,DIRECT"))
+        assertNull(CitrusConfigBuilder.validateCustomRule("PROCESS-NAME,foo\\bar.exe,DIRECT"))
+        assertEquals(
+            "PROCESS-NAME,org.telegram.messenger,PROXY",
+            CitrusConfigBuilder.validateCustomRule("PROCESS-NAME,org.telegram.messenger,PROXY"),
+        )
     }
 }

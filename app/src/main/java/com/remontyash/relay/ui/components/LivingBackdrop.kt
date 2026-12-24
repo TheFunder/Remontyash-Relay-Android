@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -56,19 +57,28 @@ import kotlin.random.Random
 class GlassBackdropState(
     val sourceLayer: GraphicsLayer,
     val blurredLayer: GraphicsLayer,
+    val blurredDeepLayer: GraphicsLayer,
+    val blurScale: Float = 0.5f,
 ) {
     var animClock by mutableFloatStateOf(Random.nextFloat() * 1000f)
     var rippleClock by mutableFloatStateOf(1f)
     var themeEpoch by mutableIntStateOf(0)
     var blurEnabled by mutableStateOf(true)
+    var connectBlend by mutableFloatStateOf(0f)
+    var connectingBlend by mutableFloatStateOf(0f)
 }
 
 @Composable
 fun rememberGlassBackdropState(): GlassBackdropState {
     val sourceLayer = rememberGraphicsLayer()
     val blurredLayer = rememberGraphicsLayer()
-    return remember(sourceLayer, blurredLayer) {
-        GlassBackdropState(sourceLayer = sourceLayer, blurredLayer = blurredLayer)
+    val blurredDeepLayer = rememberGraphicsLayer()
+    return remember(sourceLayer, blurredLayer, blurredDeepLayer) {
+        GlassBackdropState(
+            sourceLayer = sourceLayer,
+            blurredLayer = blurredLayer,
+            blurredDeepLayer = blurredDeepLayer,
+        )
     }
 }
 
@@ -95,6 +105,8 @@ fun GlassSculptureBackdrop(
     hueShift: Int = 0,
     saturation: Int = 105,
     speed: Int = 100,
+    opticalV2: Boolean = false,
+    connecting: Boolean = false,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
@@ -107,7 +119,8 @@ fun GlassSculptureBackdrop(
     val midCol by animateColorAsState(targetPalette.orbMid, AstatMotion.themeMorph(), label = "gb_mid")
     val crownCol by animateColorAsState(targetPalette.orbCrown, AstatMotion.themeMorph(), label = "gb_crown")
     val bloomCol by animateColorAsState(targetPalette.orbBloom, AstatMotion.themeMorph(), label = "gb_bloom")
-    val connBlend by animateFloatAsState(if (connected) 1f else 0f, tween(680), label = "gb_conn")
+    val connBlend by animateFloatAsState(if (connected) 1f else 0f, tween(820), label = "gb_conn")
+    val connectingBlend by animateFloatAsState(if (connecting) 1f else 0f, tween(760), label = "gb_connecting")
     val darkBlend by animateFloatAsState(if (dark) 1f else 0f, AstatMotion.themeMorph(), label = "gb_dark")
     val shapeSeed by animateFloatAsState(targetPalette.shapeSeed, AstatMotion.themeMorph(), label = "gb_seed")
     val intensityBlend by animateFloatAsState(
@@ -119,28 +132,40 @@ fun GlassSculptureBackdrop(
     LaunchedEffect(rippleProgress) {
         backdropState.rippleClock = rippleProgress
     }
+    LaunchedEffect(connBlend, connectingBlend) {
+        backdropState.connectBlend = connBlend
+        backdropState.connectingBlend = connectingBlend
+    }
 
-    LaunchedEffect(dark, preset, connected, graphicsQuality, intensity, hueShift, saturation, speed) {
+    LaunchedEffect(dark, preset, connected, connecting, graphicsQuality, intensity, hueShift, saturation, speed, opticalV2) {
         backdropState.blurEnabled = graphicsQuality != GraphicsQuality.LITE
         backdropState.themeEpoch = (backdropState.themeEpoch + 1) and 0x7FFFFFFF
     }
 
     val currentSpeed by rememberUpdatedState(speed)
     val currentConnected by rememberUpdatedState(connected)
-    LaunchedEffect(lifecycleOwner, graphicsQuality) {
+    val currentConnecting by rememberUpdatedState(connecting)
+    val currentRipple by rememberUpdatedState(rippleProgress)
+    LaunchedEffect(lifecycleOwner, graphicsQuality, opticalV2) {
         if (graphicsQuality == GraphicsQuality.LITE) {
             return@LaunchedEffect
         }
-        val frameDelayMs = if (graphicsQuality == GraphicsQuality.HIGH) 33L else 50L
+        val idleDelayMs = if (graphicsQuality == GraphicsQuality.HIGH) 33L else 50L
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var lastNs = System.nanoTime()
             while (true) {
-                delay(frameDelayMs)
+                // Full display cadence (60/120 Hz) during Connecting or ripple wash; 30/20 FPS calm idle
+                val activeMotion = opticalV2 && (currentConnecting || currentRipple in 0.002f..0.998f)
+                if (activeMotion) {
+                    androidx.compose.runtime.withFrameNanos { }
+                } else {
+                    delay(idleDelayMs)
+                }
                 val nowNs = System.nanoTime()
                 val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
                 lastNs = nowNs
                 val speedFactor = currentSpeed.coerceIn(0, 250) / 100f
-                val connMult = if (currentConnected) 1.12f else 1.0f
+                val connMult = if (currentConnected) 1.06f else 1.0f
                 if (speedFactor > 0.001f) {
                     backdropState.animClock = (backdropState.animClock + dt * speedFactor * connMult) % 100000f
                 }
@@ -148,12 +173,16 @@ fun GlassSculptureBackdrop(
         }
     }
 
+    val blurScale = backdropState.blurScale.coerceIn(0.25f, 1f)
     val blurPx = with(density) {
         when (graphicsQuality) {
-            GraphicsQuality.HIGH -> 26.dp.toPx()
-            GraphicsQuality.BALANCED, GraphicsQuality.AUTO -> 18.dp.toPx()
+            GraphicsQuality.HIGH -> (if (opticalV2) 10.dp else 26.dp).toPx()
+            GraphicsQuality.BALANCED, GraphicsQuality.AUTO -> (if (opticalV2) 8.dp else 18.dp).toPx()
             GraphicsQuality.LITE -> 0f
         }
+    } * blurScale
+    val deepBlurPx = with(density) {
+        if (opticalV2 && graphicsQuality != GraphicsQuality.LITE) 8.5.dp.toPx() * blurScale else 0f
     }
     val blurEffect = remember(blurPx) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
@@ -162,9 +191,19 @@ fun GlassSculptureBackdrop(
             null
         }
     }
+    val deepBlurEffect = remember(deepBlurPx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deepBlurPx > 0.5f) {
+            BlurEffect(deepBlurPx, deepBlurPx, TileMode.Clamp)
+        } else {
+            null
+        }
+    }
 
     val agslShader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && graphicsQuality != GraphicsQuality.LITE) {
-        remember { runCatching { RuntimeShader(GLASS_SCULPTURE_AGSL) }.getOrNull() }
+        remember(opticalV2) {
+            val src = if (opticalV2) OpticalShaders.BACKDROP_SCULPTURE_V2_AGSL else GLASS_SCULPTURE_AGSL
+            runCatching { RuntimeShader(src) }.getOrNull()
+        }
     } else {
         null
     }
@@ -194,6 +233,8 @@ fun GlassSculptureBackdrop(
                     palette = animatedPalette,
                     darkBlend = darkBlend,
                     connectedBlend = connBlend,
+                    connectingBlend = connectingBlend,
+                    opticalV2 = opticalV2,
                     intensityBlend = intensityBlend,
                     shapeSeed = shapeSeed,
                     timeSec = t,
@@ -218,29 +259,47 @@ fun GlassSculptureBackdrop(
         drawLayer(backdropState.sourceLayer)
 
         if (graphicsQuality != GraphicsQuality.LITE) {
+            val blurSize = IntSize(
+                (intSize.width * blurScale).toInt().coerceAtLeast(1),
+                (intSize.height * blurScale).toInt().coerceAtLeast(1),
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurEffect != null) {
                 backdropState.blurredLayer.renderEffect = blurEffect
-                backdropState.blurredLayer.record(size = intSize) {
-                    drawLayer(backdropState.sourceLayer)
+                backdropState.blurredLayer.record(size = blurSize) {
+                    scale(scaleX = blurScale, scaleY = blurScale, pivot = Offset.Zero) {
+                        drawLayer(backdropState.sourceLayer)
+                    }
+                }
+                if (opticalV2 && deepBlurEffect != null) {
+                    backdropState.blurredDeepLayer.renderEffect = deepBlurEffect
+                    backdropState.blurredDeepLayer.record(size = blurSize) {
+                        drawLayer(backdropState.blurredLayer)
+                    }
+                } else {
+                    backdropState.blurredDeepLayer.renderEffect = null
                 }
             } else {
                 backdropState.blurredLayer.renderEffect = null
-                backdropState.blurredLayer.record(size = intSize) {
-                    drawCanvasSculpture(
-                        palette = animatedPalette,
-                        dark = dark,
-                        connectedBlend = connBlend,
-                        intensityBlend = intensityBlend,
-                        shapeSeed = shapeSeed,
-                        timeSec = t,
-                        rippleProgress = rp,
-                        rippleOrigin = rippleOrigin,
-                        diffused = true,
-                    )
+                backdropState.blurredDeepLayer.renderEffect = null
+                backdropState.blurredLayer.record(size = blurSize) {
+                    scale(scaleX = blurScale, scaleY = blurScale, pivot = Offset.Zero) {
+                        drawCanvasSculpture(
+                            palette = animatedPalette,
+                            dark = dark,
+                            connectedBlend = connBlend,
+                            intensityBlend = intensityBlend,
+                            shapeSeed = shapeSeed,
+                            timeSec = t,
+                            rippleProgress = rp,
+                            rippleOrigin = rippleOrigin,
+                            diffused = true,
+                        )
+                    }
                 }
             }
         } else {
             backdropState.blurredLayer.renderEffect = null
+            backdropState.blurredDeepLayer.renderEffect = null
         }
     }
 }
@@ -252,6 +311,8 @@ private fun DrawScope.drawAgslSculpture(
     palette: GlassBackdropPalette,
     darkBlend: Float,
     connectedBlend: Float,
+    connectingBlend: Float,
+    opticalV2: Boolean,
     intensityBlend: Float,
     shapeSeed: Float,
     timeSec: Float,
@@ -266,6 +327,9 @@ private fun DrawScope.drawAgslSculpture(
     shader.setFloatUniform("uRes", w, h)
     shader.setFloatUniform("uTime", timeSec)
     shader.setFloatUniform("uConnected", connectedBlend)
+    if (opticalV2) {
+        shader.setFloatUniform("uConnecting", connectingBlend)
+    }
     shader.setFloatUniform("uDark", darkBlend)
     shader.setFloatUniform("uIntensity", intensityBlend)
     shader.setFloatUniform("uShapeSeed", shapeSeed)
@@ -472,7 +536,7 @@ half4 main(float2 fragCoord) {
         float maxRad = length(aspectScale) * 0.95;
         float centerRad = pow(max(uRippleProg, 0.0001), 0.72) * maxRad * 0.72;
         float sigma = mix(0.16, 0.36, uRippleProg);
-        float fade = smoothstep(0.0, 0.16, uRippleProg) * pow(1.0 - smoothstep(0.12, 1.0, uRippleProg), 1.5);
+        float fade = smoothstep(0.0, 0.16, uRippleProg) * pow(max(1.0 - smoothstep(0.12, 1.0, uRippleProg), 0.0001), 1.5);
         bloomWash = exp(-((dist - centerRad) * (dist - centerRad)) / (2.0 * sigma * sigma)) * fade;
     }
 

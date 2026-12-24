@@ -109,6 +109,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.remontyash.relay.BuildConfig
 import com.remontyash.relay.core.AppBrand
+import com.remontyash.relay.core.CitrusConfigBuilder
 import com.remontyash.relay.core.ErrorKind
 import com.remontyash.relay.core.LogSanitizer
 import com.remontyash.relay.data.BackdropPreset
@@ -178,33 +179,8 @@ private val RULE_ACTION_OPTIONS = listOf(
     "REJECT" to "REJECT",
 )
 
-private fun validateCustomDohUrlUi(raw: String): String? {
-    val trimmed = raw.trim()
-    if (!trimmed.startsWith("https://", ignoreCase = true)) {
-        return "Укажите адрес с https://"
-    }
-    if (trimmed.any { it.isWhitespace() || it.code < 0x20 }) {
-        return "Адрес содержит недопустимые символы"
-    }
-    val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return "Некорректный адрес DoH"
-    if (!parsed.userInfo.isNullOrEmpty()) return "Учётные данные в URL запрещены"
-    val host = parsed.host?.lowercase()?.trim('[', ']').orEmpty()
-    if (host.isBlank()) return "Укажите домен или IP сервера DoH"
-    val blockedHost = host == "localhost" ||
-        host.endsWith(".local") ||
-        host == "metadata.google.internal" ||
-        host == "0.0.0.0" ||
-        host == "127.0.0.1" ||
-        host.startsWith("127.") ||
-        host.startsWith("169.254.") ||
-        host == "::1" ||
-        host == "::" ||
-        host.startsWith("::ffff:127.") ||
-        host.startsWith("::ffff:169.254.") ||
-        host == "::ffff:0.0.0.0"
-    if (blockedHost) return "Локальные и служебные адреса DoH запрещены"
-    return null
-}
+private fun validateCustomDohUrlUi(raw: String): String? =
+    CitrusConfigBuilder.validateCustomDnsUrl(raw, requireHttps = true)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -216,6 +192,8 @@ fun SettingsScreen(
     logsFlow: StateFlow<List<LogEntry>>,
     effectiveGraphicsQuality: GraphicsQuality = GraphicsQuality.BALANCED,
     onSetDarkMode: (Boolean) -> Unit,
+    onSetOpticalUiEnabled: (Boolean) -> Unit = {},
+    onSetFluteStrength: (Int) -> Unit = {},
     onSetBackdropPreset: (BackdropPreset) -> Unit,
     onSetBackdropIntensity: (Int) -> Unit,
     onSetBackdropHueShift: (Int) -> Unit,
@@ -311,6 +289,14 @@ fun SettingsScreen(
                                 SectionLabel("Оформление")
                                 Spacer(Modifier.height(10.dp))
 
+                                SettingToggleRow(
+                                    title = "Liquid Glass 2.0",
+                                    subtitle = "Экспериментальное рифлёное стекло AGSL, кристаллическая оптика и Астат Obsidian (откл. на слабых GPU / Battery Saver)",
+                                    checked = s.opticalUiEnabled,
+                                    onCheckedChange = onSetOpticalUiEnabled,
+                                )
+                                Spacer(Modifier.height(10.dp))
+
                                 SettingRow(title = "Тема интерфейса") {
                                     FrostedPillSwitch(
                                         options = listOf(true to "Тёмная", false to "Светлая"),
@@ -322,13 +308,22 @@ fun SettingsScreen(
 
                                 SectionLabel("Палитра и фигура фона")
                                 Spacer(Modifier.height(8.dp))
+                                val shownPresets = remember(s.opticalUiEnabled) {
+                                    if (s.opticalUiEnabled) {
+                                        listOf(BackdropPreset.ASTAT_OBSIDIAN) +
+                                            BackdropPreset.entries.filter { it != BackdropPreset.ASTAT_OBSIDIAN }
+                                    } else {
+                                        BackdropPreset.entries.filter { it != BackdropPreset.ASTAT_OBSIDIAN }
+                                    }
+                                }
+                                val selectedPreset = if (s.opticalUiEnabled) s.opticalBackdropPreset else s.backdropPreset
                                 FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    BackdropPreset.entries.forEach { preset ->
-                                        val active = s.backdropPreset == preset
+                                    shownPresets.forEach { preset ->
+                                        val active = selectedPreset == preset
                                         val pal = remember(preset, s.darkMode, s.backdropHueShift, s.backdropSaturation) {
                                             tuneBackdropPalette(
                                                 glassPaletteFor(preset, s.darkMode),
@@ -386,7 +381,8 @@ fun SettingsScreen(
                                 val isCustomTuning = s.backdropIntensity != 90 ||
                                     s.backdropSaturation != 105 ||
                                     s.backdropHueShift != 0 ||
-                                    s.backdropSpeed != 100
+                                    s.backdropSpeed != 100 ||
+                                    s.fluteStrength != 88
 
                                 FrostedNested(radius = 16.dp, contentPadding = PaddingValues(12.dp)) {
                                     Row(
@@ -450,6 +446,21 @@ fun SettingsScreen(
                                             }
                                         },
                                     )
+                                    if (s.opticalUiEnabled) {
+                                        TuningSliderRow(
+                                            label = "Рифление стекла",
+                                            valueText = "${s.fluteStrength}%",
+                                            value = s.fluteStrength.toFloat(),
+                                            valueRange = 0f..100f,
+                                            onValueChange = { next ->
+                                                val rounded = next.roundToInt()
+                                                if (rounded != s.fluteStrength) {
+                                                    if (rounded % 5 == 0) haptics.sliderStep(view)
+                                                    onSetFluteStrength(rounded)
+                                                }
+                                            },
+                                        )
+                                    }
                                     TuningSliderRow(
                                         label = "Скорость анимации фона",
                                         valueText = if (s.backdropSpeed == 0) "Пауза" else "${s.backdropSpeed}%",
@@ -1428,13 +1439,15 @@ private fun SettingRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = title,
             fontFamily = GolosFamily,
             fontSize = 13.sp,
             color = colors.text1,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         trailing()

@@ -25,9 +25,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -96,21 +98,28 @@ import com.remontyash.relay.data.ServerNode
 import com.remontyash.relay.data.StoredRelayState
 import com.remontyash.relay.ui.components.AstatHeaderTitle
 import com.remontyash.relay.ui.components.AstatWidthClass
+import com.remontyash.relay.ui.components.AstatWordmark
 import com.remontyash.relay.ui.components.FrostedCard
 import com.remontyash.relay.ui.components.FrostedChip
 import com.remontyash.relay.ui.components.FrostedNested
 import com.remontyash.relay.ui.components.FrostedToggle
+import com.remontyash.relay.ui.components.LiquidCrystalSwitch
 import com.remontyash.relay.ui.components.LocalAstatWidthClass
 import com.remontyash.relay.ui.components.LocalEffectiveGraphicsQuality
 import com.remontyash.relay.ui.components.LumenPingMeter
+import com.remontyash.relay.ui.components.OpticalConnectOrb
+import com.remontyash.relay.ui.components.RollingMetricText
 import com.remontyash.relay.ui.components.SectionLabel
+import com.remontyash.relay.ui.components.SmoothSparkline
 import com.remontyash.relay.ui.components.StatusStateCard
 import com.remontyash.relay.ui.components.WavyProgressIndicator
 import com.remontyash.relay.ui.components.bounceClickable
+import com.remontyash.relay.ui.components.clearGlassTextShadow
 import com.remontyash.relay.ui.haptics.HapticKind
 import com.remontyash.relay.ui.haptics.LocalAstatHaptics
 import com.remontyash.relay.ui.theme.AstatMotion
 import com.remontyash.relay.ui.theme.GolosFamily
+import com.remontyash.relay.ui.theme.LocalOpticalUiEnabled
 import com.remontyash.relay.ui.theme.LocalRelayColors
 import com.remontyash.relay.ui.theme.MonoFamily
 import com.remontyash.relay.vpn.RelayRuntimeState
@@ -135,6 +144,7 @@ fun HomeScreen(
     onRestartCore: () -> Unit,
     onReconnect: () -> Unit = onRestartCore,
     onToggleSmartRu: (Boolean) -> Unit,
+    onSetRoutingMode: (RoutingMode) -> Unit = { onToggleSmartRu(it == RoutingMode.ALL_EXCEPT_RU) },
     onToggleFavorite: (String) -> Unit,
     onTestDelays: () -> Unit,
     onOpenServers: () -> Unit,
@@ -149,11 +159,13 @@ fun HomeScreen(
 ) {
     val colors = LocalRelayColors.current
     val widthClass = LocalAstatWidthClass.current
+    val opticalUi = LocalOpticalUiEnabled.current
     val haptics = LocalAstatHaptics.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val settings = stored.settings
     val bottomInset = if (widthClass == AstatWidthClass.COMPACT) 96.dp else 24.dp
+    val textShadow = if (opticalUi) clearGlassTextShadow(colors.dark) else null
 
     val initialHeader = remember(runtimeFlow) {
         val v = runtimeFlow.value
@@ -192,12 +204,22 @@ fun HomeScreen(
     }
     val dotColor by animateColorAsState(targetDotColor, AstatMotion.effectsDefault(), label = "dot_color")
 
-    val statusText = when (connState) {
-        ConnectionState.Disconnected -> "Отключено"
-        ConnectionState.Connecting -> "Подключение..."
-        ConnectionState.Connected -> "Подключено · Туннель"
-        ConnectionState.Disconnecting -> "Отключение..."
-        is ConnectionState.Error -> "Ошибка подключения"
+    val statusText = if (opticalUi) {
+        when (connState) {
+            ConnectionState.Disconnected -> "Не подключён"
+            ConnectionState.Connecting -> "Подключение…"
+            ConnectionState.Connected -> "Подключён"
+            ConnectionState.Disconnecting -> "Отключение…"
+            is ConnectionState.Error -> "Ошибка подключения"
+        }
+    } else {
+        when (connState) {
+            ConnectionState.Disconnected -> "Отключено"
+            ConnectionState.Connecting -> "Подключение..."
+            ConnectionState.Connected -> "Подключено · Туннель"
+            ConnectionState.Disconnecting -> "Отключение..."
+            is ConnectionState.Error -> "Ошибка подключения"
+        }
     }
 
     val smartOn = settings.routingMode == RoutingMode.ALL_EXCEPT_RU
@@ -264,11 +286,20 @@ fun HomeScreen(
                     label = "status_text_anim",
                 ) { label ->
                     Text(
-                        text = label,
-                        fontFamily = GolosFamily,
+                        text = if (opticalUi && widthClass != AstatWidthClass.COMPACT) {
+                            when (connState) {
+                                ConnectionState.Connected -> "ТУННЕЛЬ АКТИВЕН"
+                                ConnectionState.Connecting -> "ТУННЕЛЬ"
+                                is ConnectionState.Error -> "ОШИБКА"
+                                else -> "ГОТОВ К РАБОТЕ"
+                            }
+                        } else label,
+                        fontFamily = if (opticalUi) MonoFamily else GolosFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
+                        fontSize = if (opticalUi) 10.sp else 13.sp,
+                        letterSpacing = if (opticalUi) 1.3.sp else 0.sp,
                         color = if (connState is ConnectionState.Error) colors.danger else colors.text2,
+                        style = TextStyle(shadow = textShadow),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -379,6 +410,104 @@ fun HomeScreen(
             val btnBorder by animateColorAsState(btnBorderTarget, AstatMotion.effectsDefault(), label = "conn_border")
             val btnFg by animateColorAsState(btnFgTarget, AstatMotion.effectsDefault(), label = "conn_fg")
 
+            if (opticalUi && widthClass != AstatWidthClass.COMPACT) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = statusText,
+                            fontFamily = com.remontyash.relay.ui.theme.UnboundedFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 24.sp,
+                            letterSpacing = (-0.6).sp,
+                            color = colors.text1,
+                            style = TextStyle(shadow = textShadow),
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = activeNode?.let { Formatters.cleanNodeName(it.name, it.countryCode) } ?: "Сервер не выбран",
+                            fontFamily = GolosFamily,
+                            fontSize = 13.sp,
+                            color = colors.text2,
+                            style = TextStyle(shadow = textShadow),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    OpticalConnectOrb(
+                        sizeDp = 96.dp,
+                        showLabel = true,
+                        isConnected = isConnected,
+                        isConnecting = connState == ConnectionState.Connecting,
+                        isDisconnecting = connState == ConnectionState.Disconnecting,
+                        emptyNodes = stored.nodes.isEmpty(),
+                        onClick = {
+                            if (!isActive && stored.nodes.isEmpty()) onOpenServers()
+                            else onConnectToggle()
+                        },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            onPowerButtonPositioned(coords.boundsInRoot().center)
+                        },
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FrostedNested(
+                        radius = 16.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        onClick = onOpenServers,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = colors.text2, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = if (stored.nodes.isEmpty()) "Добавить сервер..." else "Серверы (${stored.nodes.size})",
+                                fontFamily = GolosFamily,
+                                fontSize = 12.5.sp,
+                                color = colors.text1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.control)
+                            .border(0.75.dp, colors.glassBorder, RoundedCornerShape(14.dp))
+                            .bounceClickable(
+                                enabled = stored.nodes.isNotEmpty() && !isTransitioning,
+                                scaleTarget = 0.94f,
+                                hapticKind = HapticKind.TAP,
+                                onClick = onRestartCore,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Перезапустить ядро",
+                            tint = if (stored.nodes.isNotEmpty()) colors.text1 else colors.textMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -388,6 +517,21 @@ fun HomeScreen(
                     if (!isActive && stored.nodes.isEmpty()) onOpenServers()
                     else onConnectToggle()
                 }
+                if (opticalUi) {
+                    // Compact 60dp optical glass orb on phones (preserves density & quick server access!)
+                    OpticalConnectOrb(
+                        sizeDp = 60.dp,
+                        showLabel = false,
+                        isConnected = isConnected,
+                        isConnecting = connState == ConnectionState.Connecting,
+                        isDisconnecting = connState == ConnectionState.Disconnecting,
+                        emptyNodes = stored.nodes.isEmpty(),
+                        onClick = btnAction,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            onPowerButtonPositioned(coords.boundsInRoot().center)
+                        },
+                    )
+                } else {
                 Box(
                     modifier = Modifier
                         .size(72.dp)
@@ -484,6 +628,7 @@ fun HomeScreen(
                         }
                     }
                 }
+                }
 
                 FrostedNested(
                     radius = 16.dp,
@@ -542,6 +687,7 @@ fun HomeScreen(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
             }
 
             AnimatedVisibility(
@@ -604,7 +750,7 @@ fun HomeScreen(
                         fontSize = 13.sp,
                         color = colors.text1,
                     )
-                    FrostedChip(text = if (smartOn) "Без РФ" else settings.routingMode.label)
+                    FrostedChip(text = if (smartOn) "Без РФ" else if (opticalUi) settings.routingMode.shortLabel else settings.routingMode.label)
                 }
                 FrostedToggle(checked = smartOn, onCheckedChange = onToggleSmartRu)
                 IconButton(
@@ -653,6 +799,26 @@ fun HomeScreen(
                     tint = colors.textMuted,
                     modifier = Modifier.size(16.dp),
                 )
+            }
+            if (opticalUi) {
+                HorizontalDivider(thickness = 0.75.dp, color = colors.divider)
+                val homeModes = listOf(
+                    RoutingMode.ALL_EXCEPT_RU to RoutingMode.ALL_EXCEPT_RU.shortLabel,
+                    RoutingMode.GLOBAL to RoutingMode.GLOBAL.shortLabel,
+                    RoutingMode.RU_BLOCKED to RoutingMode.RU_BLOCKED.shortLabel,
+                )
+                val activeHomeMode = if (settings.routingMode == RoutingMode.ONLY_RU) RoutingMode.RU_BLOCKED else settings.routingMode
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    LiquidCrystalSwitch(
+                        options = homeModes,
+                        selected = activeHomeMode,
+                        onSelect = onSetRoutingMode,
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 38.dp,
+                        fontSizeSp = 11.4f,
+                        equalWidth = true,
+                    )
+                }
             }
         }
     }
@@ -742,7 +908,11 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AstatHeaderTitle(modifier = Modifier.weight(1f))
+                if (opticalUi) {
+                    AstatWordmark(mainSize = 20.sp, coreSize = 8.5.sp, coreOffsetY = (-6).dp, modifier = Modifier.weight(1f))
+                } else {
+                    AstatHeaderTitle(modifier = Modifier.weight(1f))
+                }
                 Spacer(Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
@@ -816,6 +986,33 @@ fun HomeScreen(
                 heroCard(Modifier.fillMaxWidth())
                 switchesCard(Modifier.fillMaxWidth())
                 telemetryCard(Modifier.fillMaxWidth())
+            } else if (opticalUi) {
+                // Upper row locked to identical height so bottom edges meet on one clean datum line!
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    heroCard(Modifier.weight(1.12f).fillMaxHeight())
+                    switchesCard(Modifier.weight(0.88f).fillMaxHeight())
+                }
+                // Lower row: telemetry left, symmetrically centered astat^core in open lower-right bay!
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    telemetryCard(Modifier.weight(1.12f))
+                    Box(
+                        modifier = Modifier
+                            .weight(0.88f)
+                            .height(126.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AstatWordmark(mainSize = 46.sp, coreSize = 11.sp, coreOffsetY = (-17).dp)
+                    }
+                }
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -881,14 +1078,27 @@ private fun SessionTimerText(connected: Boolean, connectedSinceEpochSec: Long?) 
     val elapsed = if (connected && connectedSinceEpochSec != null) {
         (nowEpoch - connectedSinceEpochSec).coerceAtLeast(0L)
     } else 0L
-    Text(
-        text = Formatters.formatDuration(elapsed),
-        fontFamily = MonoFamily,
-        fontSize = 12.sp,
-        color = colors.textMuted,
-        style = TextStyle(fontFeatureSettings = "tnum"),
-        modifier = Modifier.graphicsLayer(),
-    )
+    if (LocalOpticalUiEnabled.current) {
+        RollingMetricText(
+            numericValue = elapsed.toFloat(),
+            displayText = Formatters.formatDuration(elapsed),
+            style = TextStyle(
+                fontFamily = MonoFamily,
+                fontSize = 12.sp,
+                color = if (connected) colors.text1 else colors.textMuted,
+                shadow = clearGlassTextShadow(colors.dark),
+            ),
+        )
+    } else {
+        Text(
+            text = Formatters.formatDuration(elapsed),
+            fontFamily = MonoFamily,
+            fontSize = 12.sp,
+            color = colors.textMuted,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.graphicsLayer(),
+        )
+    }
 }
 
 @Composable
@@ -938,6 +1148,7 @@ private fun SpeedStripCell(
     val sparkPath = remember { Path() }
     val fillPath = remember { Path() }
 
+    val opticalUi = LocalOpticalUiEnabled.current
     Column(
         modifier = modifier.bounceClickable(scaleTarget = 0.98f, hapticKind = HapticKind.TAP, onClick = onOpenTraffic),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -952,7 +1163,7 @@ private fun SpeedStripCell(
                 text = "Трафик (${statsSlice.third})",
                 fontFamily = MonoFamily,
                 fontSize = 10.sp,
-                color = colors.accent,
+                color = if (opticalUi) colors.text2 else colors.accent,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
@@ -961,20 +1172,34 @@ private fun SpeedStripCell(
                 Icon(
                     Icons.Default.ArrowDownward,
                     contentDescription = null,
-                    tint = colors.accent,
+                    tint = if (opticalUi) colors.text2 else colors.accent,
                     modifier = Modifier.size(13.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(
-                    text = Formatters.formatRate(smoothDown.toDouble()),
-                    fontFamily = MonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.5.sp,
-                    color = colors.text1,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
+                if (opticalUi) {
+                    RollingMetricText(
+                        numericValue = statsSlice.first.toFloat(),
+                        displayText = Formatters.formatRate(statsSlice.first.toDouble()),
+                        style = TextStyle(
+                            fontFamily = MonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            color = colors.text1,
+                            shadow = clearGlassTextShadow(colors.dark),
+                        ),
+                    )
+                } else {
+                    Text(
+                        text = Formatters.formatRate(smoothDown.toDouble()),
+                        fontFamily = MonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        color = colors.text1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -984,18 +1209,44 @@ private fun SpeedStripCell(
                     modifier = Modifier.size(13.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(
-                    text = Formatters.formatRate(smoothUp.toDouble()),
-                    fontFamily = MonoFamily,
-                    fontSize = 11.5.sp,
-                    color = colors.text2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
+                if (opticalUi) {
+                    RollingMetricText(
+                        numericValue = statsSlice.second.toFloat(),
+                        displayText = Formatters.formatRate(statsSlice.second.toDouble()),
+                        style = TextStyle(
+                            fontFamily = MonoFamily,
+                            fontSize = 11.5.sp,
+                            color = colors.text2,
+                            shadow = clearGlassTextShadow(colors.dark),
+                        ),
+                    )
+                } else {
+                    Text(
+                        text = Formatters.formatRate(smoothUp.toDouble()),
+                        fontFamily = MonoFamily,
+                        fontSize = 11.5.sp,
+                        color = colors.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
             }
         }
-        Canvas(
+        if (opticalUi) {
+            SmoothSparkline(
+                samples = history,
+                versionTick = historyVersion,
+                connected = isConnected,
+                downColor = if (colors.dark) Color(0xFF42CFA8) else Color(0xFF0E9F7E),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.input),
+            )
+        } else {
+            Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(26.dp)
@@ -1039,6 +1290,7 @@ private fun SpeedStripCell(
                 style = Stroke(width = 1.6.dp.toPx()),
             )
         }
+        }
     }
 }
 
@@ -1077,26 +1329,43 @@ private fun DelayStripCell(
                 text = if (testingDelays) "Замер..." else "Замер",
                 fontFamily = MonoFamily,
                 fontSize = 10.sp,
-                color = colors.accent,
+                color = if (LocalOpticalUiEnabled.current) colors.text2 else colors.accent,
             )
         }
         Column {
             Row(verticalAlignment = Alignment.Bottom) {
+                val opticalUi = LocalOpticalUiEnabled.current
                 val delayColor = when {
+                    opticalUi -> colors.text1
                     activeDelay == null -> colors.text2
                     activeDelay < 130 -> colors.pingOk
                     activeDelay < 260 -> colors.warn
                     else -> colors.danger
                 }
-                Text(
-                    text = activeDelay?.toString() ?: "—",
-                    fontFamily = MonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    color = delayColor,
-                    lineHeight = 19.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
+                if (opticalUi) {
+                    RollingMetricText(
+                        numericValue = (activeDelay ?: 0).toFloat(),
+                        displayText = activeDelay?.toString() ?: "—",
+                        style = TextStyle(
+                            fontFamily = MonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            color = delayColor,
+                            lineHeight = 19.sp,
+                            shadow = clearGlassTextShadow(colors.dark),
+                        ),
+                    )
+                } else {
+                    Text(
+                        text = activeDelay?.toString() ?: "—",
+                        fontFamily = MonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        color = delayColor,
+                        lineHeight = 19.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
                 Spacer(Modifier.width(3.dp))
                 Text(
                     text = "ms",

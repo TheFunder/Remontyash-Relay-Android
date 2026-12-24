@@ -1,6 +1,8 @@
 package com.remontyash.relay.ui.theme
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -200,6 +202,18 @@ fun glassPaletteFor(preset: BackdropPreset, dark: Boolean): GlassBackdropPalette
             swatchStart = Color(0xFFB87835),
             swatchEnd = Color(0xFFF4CA84),
             shapeSeed = 14.3f,
+        )
+        BackdropPreset.ASTAT_OBSIDIAN -> GlassBackdropPalette(
+            bgBase = if (dark) Color(0xFF05060A) else Color(0xFFF2F5FA),
+            orbCore = if (dark) Color(0xFF1048D6) else Color(0xFFCDE0FA),
+            orbMid = if (dark) Color(0xFF2694FF) else Color(0xFF8EC2F8),
+            orbCrown = if (dark) Color(0xFF7BC6FF) else Color(0xFFBEE4FF),
+            orbBloom = if (dark) Color(0xFFDCEEFF) else Color(0xFFEBF6FF),
+            accent = if (dark) Color(0xFF5CC8FF) else Color(0xFF1256B8),
+            onAccent = if (dark) Color(0xFF041422) else Color(0xFFFFFFFF),
+            swatchStart = Color(0xFF1048D6),
+            swatchEnd = Color(0xFF7BC6FF),
+            shapeSeed = 0.0f,
         )
     }
 }
@@ -431,17 +445,22 @@ val DarkRelayColors = relayColorsFor(darkTheme = true, preset = BackdropPreset.S
 val LightRelayColors = relayColorsFor(darkTheme = false, preset = BackdropPreset.SPOTIFY_WRAPPED)
 
 val LocalRelayColors = staticCompositionLocalOf { DarkRelayColors }
+val LocalOpticalUiEnabled = staticCompositionLocalOf { false }
+val LocalFluteStrength = staticCompositionLocalOf { 0.88f }
 
 @Composable
 private fun animCol(target: Color, label: String): Color =
     animateColorAsState(targetValue = target, animationSpec = AstatMotion.themeMorph(), label = label).value
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemontyashTheme(
     darkTheme: Boolean = true,
     backdropPreset: BackdropPreset = BackdropPreset.SPOTIFY_WRAPPED,
     backdropHueShift: Int = 0,
     backdropSaturation: Int = 105,
+    opticalUiEnabled: Boolean = false,
+    fluteStrength: Float = 0.88f,
     content: @Composable () -> Unit,
 ) {
     val target = remember(darkTheme, backdropPreset, backdropHueShift, backdropSaturation) {
@@ -538,11 +557,25 @@ fun RemontyashTheme(
         ),
     )
 
-    CompositionLocalProvider(LocalRelayColors provides relayColors) {
-        MaterialTheme(
-            colorScheme = m3Scheme,
-            typography = typography,
-            content = content,
-        )
+    CompositionLocalProvider(
+        LocalRelayColors provides relayColors,
+        LocalOpticalUiEnabled provides opticalUiEnabled,
+        LocalFluteStrength provides fluteStrength.coerceIn(0f, 1f),
+    ) {
+        if (opticalUiEnabled) {
+            CompositionLocalProvider(LocalRippleConfiguration provides null) {
+                MaterialTheme(
+                    colorScheme = m3Scheme,
+                    typography = typography,
+                    content = content,
+                )
+            }
+        } else {
+            MaterialTheme(
+                colorScheme = m3Scheme,
+                typography = typography,
+                content = content,
+            )
+        }
     }
 }

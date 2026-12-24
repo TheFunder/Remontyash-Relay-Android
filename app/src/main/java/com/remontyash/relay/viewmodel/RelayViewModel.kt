@@ -1,12 +1,20 @@
 package com.remontyash.relay.viewmodel
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -150,6 +158,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private var pulseJob: Job? = null
     private var leakAuditJob: Job? = null
     private val activeSubCall = AtomicReference<Call?>(null)
+    private var powerSaveReceiver: BroadcastReceiver? = null
+    private var animScaleObserver: ContentObserver? = null
 
     @Volatile
     private var cachedCoreVersion: String = "Citrus"
@@ -202,6 +212,11 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         activeSubCall.getAndSet(null)?.cancel()
+        val app = getApplication<Application>()
+        powerSaveReceiver?.let { runCatching { app.unregisterReceiver(it) } }
+        powerSaveReceiver = null
+        animScaleObserver?.let { runCatching { app.contentResolver.unregisterContentObserver(it) } }
+        animScaleObserver = null
         super.onCleared()
     }
 
@@ -283,7 +298,20 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDarkMode(dark: Boolean) = updateSettings { it.copy(darkMode = dark) }
-    fun setBackdropPreset(preset: BackdropPreset) = updateSettings { it.copy(backdropPreset = preset) }
+    fun setOpticalUiEnabled(enabled: Boolean) {
+        updateSettings { st ->
+            st.copy(opticalUiEnabled = enabled)
+        }
+    }
+    fun setOpticalBackdropPreset(preset: BackdropPreset) = updateSettings {
+        it.copy(opticalBackdropPreset = preset)
+    }
+    fun setFluteStrength(strength: Int) = updateSettings(debounced = true) {
+        it.copy(fluteStrength = strength.coerceIn(0, 100))
+    }
+    fun setBackdropPreset(preset: BackdropPreset) = updateSettings { st ->
+        if (st.opticalUiEnabled) st.copy(opticalBackdropPreset = preset) else st.copy(backdropPreset = preset)
+    }
     fun setBackdropIntensity(intensity: Int) = updateSettings(debounced = true) {
         it.copy(backdropIntensity = intensity.coerceIn(35, 100))
     }
@@ -297,7 +325,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         it.copy(backdropSpeed = speed.coerceIn(0, 250))
     }
     fun resetBackdropTuning() = updateSettings {
-        it.copy(backdropIntensity = 90, backdropHueShift = 0, backdropSaturation = 105, backdropSpeed = 100)
+        it.copy(backdropIntensity = 90, backdropHueShift = 0, backdropSaturation = 105, backdropSpeed = 100, fluteStrength = 88)
     }
     fun setHapticsEnabled(enabled: Boolean) = updateSettings { it.copy(hapticsEnabled = enabled) }
     fun setGraphicsQuality(quality: GraphicsQuality) {
@@ -1173,6 +1201,40 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    private fun refreshDetectedPerfTier() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _detectedPerfTier.value = DevicePerfDetector.detect(getApplication())
+        }
+    }
+
+    fun registerPowerSaveObservers() {
+        if (powerSaveReceiver != null) return
+        val app = getApplication<Application>()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                refreshDetectedPerfTier()
+            }
+        }
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        runCatching {
+            ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            powerSaveReceiver = receiver
+        }
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refreshDetectedPerfTier()
+            }
+        }
+        runCatching {
+            app.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+                false,
+                observer,
+            )
+            animScaleObserver = observer
         }
     }
 }

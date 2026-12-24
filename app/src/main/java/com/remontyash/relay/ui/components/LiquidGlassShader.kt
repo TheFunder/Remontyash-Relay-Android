@@ -275,7 +275,7 @@ half4 main(float2 fragCoord) {
     float3 chromaPremul = float3(rimWarm * 0.90, rim * 0.48, rimCool * 1.0) * dispStrength * (0.35 + 0.65 * specAlign);
     float chromaAlpha = max(max(chromaPremul.r, chromaPremul.g), chromaPremul.b);
 
-    float specPower = pow(specAlign, 2.8);
+    float specPower = pow(max(specAlign, 0.0001), 2.8);
     float baseRimAlpha = uDark > 0.5 ? 0.11 : 0.16;
     float specAlpha = (uDark > 0.5 ? 0.22 : 0.26) * specPower;
     float backWeight = uDark > 0.5 ? 0.08 : (0.05 + uAccentMix * 0.08);

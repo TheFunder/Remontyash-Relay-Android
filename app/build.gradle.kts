@@ -9,8 +9,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val appVersionName = "5.0.0"
-val appBaseVersionCode = 50000
+val appVersionName = "6.0.0"
+val appBaseVersionCode = 60000
 
 val abiVersionCodes = mapOf(
     "armeabi-v7a" to 1,
@@ -85,8 +85,8 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

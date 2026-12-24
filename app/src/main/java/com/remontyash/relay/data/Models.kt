@@ -15,11 +15,11 @@ enum class Protocol(val badge: String) {
     HTTP("HTTP");
 }
 
-enum class RoutingMode(val label: String, val subtitle: String) {
-    ALL_EXCEPT_RU("Умный (без РФ)", "Сайты и банки РФ идут напрямую, остальное — через ASTAT"),
-    RU_BLOCKED("Только заблокированное", "Через ASTAT идут только заблокированные ресурсы, минимум нагрузки"),
-    GLOBAL("Весь трафик", "Все подключения устройства направляются через туннель"),
-    ONLY_RU("Только РФ", "Через ASTAT идут только российские сайты и адреса"),
+enum class RoutingMode(val label: String, val subtitle: String, val shortLabel: String) {
+    ALL_EXCEPT_RU("Умный (без РФ)", "Сайты и банки РФ идут напрямую, остальное — через ASTAT", "Без РФ"),
+    RU_BLOCKED("Только заблокированное", "Через ASTAT идут только заблокированные ресурсы, минимум нагрузки", "Список"),
+    GLOBAL("Весь трафик", "Все подключения устройства направляются через туннель", "Global"),
+    ONLY_RU("Только РФ", "Через ASTAT идут только российские сайты и адреса", "РФ"),
 }
 
 enum class TunStackMode(val id: String, val label: String) {
@@ -47,6 +47,7 @@ enum class BackdropPreset(val id: String, val label: String) {
     OCEAN_ABYSS("ocean", "Глубокий океан"),
     MATCHA_MIST("matcha", "Нефритовый туман"),
     CHAMPAGNE_GOLD("champagne", "Тёплый шёлк"),
+    ASTAT_OBSIDIAN("astat_obsidian", "Астат Obsidian"),
 }
 
 enum class GraphicsQuality(val id: String, val label: String) {
@@ -174,6 +175,9 @@ data class AppSettings(
     val backdropSaturation: Int = 105,
     val backdropSpeed: Int = 100,
     val backdropAnimated: Boolean = true,
+    val opticalUiEnabled: Boolean = true,
+    val opticalBackdropPreset: BackdropPreset = BackdropPreset.ASTAT_OBSIDIAN,
+    val fluteStrength: Int = 88,
     val graphicsQuality: GraphicsQuality = GraphicsQuality.AUTO,
     val hapticsEnabled: Boolean = true,
     val lastSeenVersion: String? = null,

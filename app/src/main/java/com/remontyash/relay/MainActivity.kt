@@ -30,13 +30,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DataUsage
@@ -141,6 +146,7 @@ class MainActivity : ComponentActivity() {
 
             val context = LocalContext.current
             LaunchedEffect(Unit) {
+                viewModel.registerPowerSaveObservers()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val granted = ContextCompat.checkSelfPermission(
                         context,
@@ -183,12 +189,19 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            val activeBackdropPreset = if (stored.settings.opticalUiEnabled) {
+                stored.settings.opticalBackdropPreset
+            } else {
+                stored.settings.backdropPreset
+            }
             ProvideAstatHaptics(enabled = stored.settings.hapticsEnabled) {
                 RemontyashTheme(
                     darkTheme = stored.settings.darkMode,
-                    backdropPreset = stored.settings.backdropPreset,
+                    backdropPreset = activeBackdropPreset,
                     backdropHueShift = stored.settings.backdropHueShift,
                     backdropSaturation = stored.settings.backdropSaturation,
+                    opticalUiEnabled = stored.settings.opticalUiEnabled,
+                    fluteStrength = stored.settings.fluteStrength / 100f,
                 ) {
                     val haptics = LocalAstatHaptics.current
                     var currentTab by rememberSaveable { mutableStateOf("home") }
@@ -256,8 +269,10 @@ class MainActivity : ComponentActivity() {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 GlassSculptureBackdrop(
                                     dark = stored.settings.darkMode,
-                                    preset = stored.settings.backdropPreset,
+                                    preset = activeBackdropPreset,
                                     connected = rootConnection == ConnectionState.Connected,
+                                    connecting = rootConnection == ConnectionState.Connecting,
+                                    opticalV2 = stored.settings.opticalUiEnabled,
                                     graphicsQuality = effectiveGraphicsQuality,
                                     rippleProgress = fullRipple.value,
                                     rippleOrigin = powerButtonCenter,
@@ -269,6 +284,8 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 val tabOrder = remember { listOf("home", "servers", "traffic", "settings") }
+                                val opticalV2 = stored.settings.opticalUiEnabled
+                                val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                                 val pagesContent: @Composable (Modifier) -> Unit = { contentMod ->
                                     AnimatedContent(
                                         targetState = currentTab,
@@ -276,13 +293,18 @@ class MainActivity : ComponentActivity() {
                                             val fromIdx = tabOrder.indexOf(initialState)
                                             val toIdx = tabOrder.indexOf(targetState)
                                             val dir = if (toIdx >= fromIdx) 1 else -1
-                                            (slideInHorizontally(
-                                                animationSpec = AstatMotion.spatialDefault(),
-                                                initialOffsetX = { fullWidth -> (fullWidth * 0.10f * dir).toInt() },
-                                            ) + fadeIn(AstatMotion.effectsFast())) togetherWith (slideOutHorizontally(
-                                                animationSpec = AstatMotion.spatialDefault(),
-                                                targetOffsetX = { fullWidth -> (-fullWidth * 0.08f * dir).toInt() },
-                                            ) + fadeOut(tween(120)))
+                                            if (opticalV2) {
+                                                (fadeIn(tween(260)) + slideInVertically(tween(290)) { (it * 0.025f * dir).toInt() }) togetherWith
+                                                    (fadeOut(tween(150)) + slideOutVertically(tween(180)) { (-it * 0.02f * dir).toInt() })
+                                            } else {
+                                                (slideInHorizontally(
+                                                    animationSpec = AstatMotion.spatialDefault(),
+                                                    initialOffsetX = { fullWidth -> (fullWidth * 0.10f * dir).toInt() },
+                                                ) + fadeIn(AstatMotion.effectsFast())) togetherWith (slideOutHorizontally(
+                                                    animationSpec = AstatMotion.spatialDefault(),
+                                                    targetOffsetX = { fullWidth -> (-fullWidth * 0.08f * dir).toInt() },
+                                                ) + fadeOut(tween(120)))
+                                            }
                                         },
                                         modifier = contentMod,
                                         label = "main_tab_transition",
@@ -300,6 +322,7 @@ class MainActivity : ComponentActivity() {
                                                 onToggleSmartRu = { on ->
                                                     viewModel.setRoutingMode(if (on) RoutingMode.ALL_EXCEPT_RU else RoutingMode.GLOBAL)
                                                 },
+                                                onSetRoutingMode = { viewModel.setRoutingMode(it) },
                                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                                                 onTestDelays = { viewModel.testAllDelays() },
                                                 onOpenServers = { currentTab = "servers" },
@@ -361,6 +384,8 @@ class MainActivity : ComponentActivity() {
                                                 logsFlow = viewModel.logs,
                                                 effectiveGraphicsQuality = effectiveGraphicsQuality,
                                                 onSetDarkMode = { viewModel.setDarkMode(it) },
+                                                onSetOpticalUiEnabled = { viewModel.setOpticalUiEnabled(it) },
+                                                onSetFluteStrength = { viewModel.setFluteStrength(it) },
                                                 onSetBackdropPreset = { viewModel.setBackdropPreset(it) },
                                                 onSetBackdropIntensity = { viewModel.setBackdropIntensity(it) },
                                                 onSetBackdropHueShift = { viewModel.setBackdropHueShift(it) },
@@ -405,7 +430,9 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .statusBarsPadding()
-                                            .navigationBarsPadding(),
+                                            .navigationBarsPadding()
+                                            .displayCutoutPadding()
+                                            .imePadding(),
                                     ) {
                                         FrostedNavRail(
                                             items = navItems,
@@ -428,20 +455,25 @@ class MainActivity : ComponentActivity() {
                                     pagesContent(
                                         Modifier
                                             .fillMaxSize()
-                                            .statusBarsPadding(),
+                                            .statusBarsPadding()
+                                            .displayCutoutPadding()
+                                            .imePadding(),
                                     )
-                                    FrostedBottomBar(
-                                        items = navItems,
-                                        selectedId = currentTab,
-                                        onSelect = {
-                                            if (it == "traffic") trafficInitialSubTab = 0
-                                            currentTab = it
-                                        },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .navigationBarsPadding()
-                                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    )
+                                    if (!imeVisible) {
+                                        FrostedBottomBar(
+                                            items = navItems,
+                                            selectedId = currentTab,
+                                            onSelect = {
+                                                if (it == "traffic") trafficInitialSubTab = 0
+                                                currentTab = it
+                                            },
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .navigationBarsPadding()
+                                                .displayCutoutPadding()
+                                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        )
+                                    }
                                 }
 
                                 AnimatedVisibility(

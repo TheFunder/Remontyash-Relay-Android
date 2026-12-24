@@ -138,17 +138,48 @@ object CitrusConfigBuilder {
         }
     }
 
-    internal fun sanitizeCustomDnsUrl(raw: String): String? {
+    /**
+     * Validates a custom DNS endpoint URL against scheme, control characters,
+     * embedded credentials, and SSRF/loopback/link-local hosts.
+     * Returns a localized error message on failure, or `null` when valid.
+     */
+    fun validateCustomDnsUrl(raw: String, requireHttps: Boolean = false): String? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
+        if (trimmed.isEmpty()) return "Укажите адрес сервера DoH"
+        if (trimmed.any { it.isISOControl() || it.isWhitespace() }) {
+            return "Адрес содержит недопустимые символы"
+        }
         val lower = trimmed.lowercase(Locale.ROOT)
-        if (!lower.startsWith("https://") && !lower.startsWith("tls://") && !lower.startsWith("quic://")) {
-            return null
+        val validScheme = if (requireHttps) {
+            lower.startsWith("https://")
+        } else {
+            lower.startsWith("https://") || lower.startsWith("tls://") || lower.startsWith("quic://")
+        }
+        if (!validScheme) {
+            return if (requireHttps) "Укажите адрес с https://" else "Неподдерживаемая схема DNS"
         }
         val afterScheme = trimmed.substringAfter("://")
-        val hostPort = afterScheme.substringBefore('/').substringBefore('?')
-        if (hostPort.isEmpty() || hostPort.contains('@')) return null
-        return trimmed
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isEmpty()) return "Укажите домен или IP сервера DoH"
+        if (authority.contains('@')) return "Учётные данные в URL запрещены"
+        val host = if (authority.startsWith("[")) {
+            val end = authority.indexOf(']')
+            if (end <= 1) return "Некорректный IPv6-адрес DoH"
+            authority.substring(1, end)
+        } else {
+            authority.substringBefore(':')
+        }
+        val normHost = host.lowercase(Locale.ROOT).trimEnd('.')
+        if (normHost.isEmpty()) return "Укажите домен или IP сервера DoH"
+        if (normHost.endsWith(".local") || !SubscriptionParser.isValidServerHost(normHost)) {
+            return "Локальные и служебные адреса DoH запрещены"
+        }
+        return null
+    }
+
+    internal fun sanitizeCustomDnsUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        return if (validateCustomDnsUrl(trimmed) == null) trimmed else null
     }
 
     fun validateCustomRule(raw: String): String? {
@@ -161,6 +192,9 @@ object CitrusConfigBuilder {
         val action = parts[2].uppercase(Locale.ROOT)
         if (type !in VALID_RULE_TYPES) return null
         if (value.isEmpty() || value.any { it.isWhitespace() }) return null
+        if (type == "PROCESS-NAME" && (value.contains("..") || value.contains('/') || value.contains('\\'))) {
+            return null
+        }
         if (action !in VALID_RULE_ACTIONS) return null
         if (parts.size == 4) {
             val opt = parts[3].lowercase(Locale.ROOT)

@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -710,7 +711,11 @@ private fun BlockBlastGame(
                                                 Modifier
                                             }
                                         )
-                                        .clickable(enabled = selectedSlot != null && dragSlot == null && !gameOver) {
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            enabled = selectedSlot != null && dragSlot == null && !gameOver,
+                                        ) {
                                             selectedSlot?.let { placePiece(it, r, c) }
                                         }
                                 )
@@ -1186,7 +1191,11 @@ private fun DPadButton(icon: androidx.compose.ui.graphics.vector.ImageVector, de
             .clip(CircleShape)
             .background(colors.control)
             .border(1.dp, colors.glassBorder, CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = desc, tint = colors.text1)
@@ -1324,7 +1333,11 @@ private fun CalculatorTool() {
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (isAccent) colors.accent else colors.control)
                             .border(1.dp, colors.glassBorder, RoundedCornerShape(14.dp))
-                            .clickable(onClick = act),
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = act,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
